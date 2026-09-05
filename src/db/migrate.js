@@ -21,7 +21,7 @@ if (!url) {
 
 const migrationsFolder = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 
-const sql = postgres(url, { max: 1 });
+const sql = postgres(url, { max: 1, ssl: 'require', prepare: false });
 const db = drizzle(sql);
 
 migrate(db, { migrationsFolder })

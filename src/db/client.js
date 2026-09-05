@@ -23,6 +23,7 @@ let orm = null;
 if (hasDatabase) {
   sql = postgres(url, {
     prepare: false,
+    ssl: 'require',
     max: Number(process.env.PG_POOL_MAX || 10),
     idle_timeout: 20,
     connect_timeout: 15,
