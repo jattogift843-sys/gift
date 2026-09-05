@@ -9,16 +9,18 @@ import { getSettings } from './settings.service.js';
 const CONTRACT_SIZE = 1000; // notional units per lot on the managed desk
 const MAX_LEVERAGE = 100;
 
-export function listTrades(filter = {}) {
-  let rows = db.trades.all();
-  if (filter.userId) rows = rows.filter((t) => t.userId === filter.userId);
-  if (filter.status) rows = rows.filter((t) => t.status === filter.status);
-  return rows.sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1)).map(decorate);
+export async function listTrades(filter = {}) {
+  const where = {};
+  if (filter.userId) where.userId = filter.userId;
+  if (filter.status) where.status = filter.status;
+  const rows = await db.trades.find(Object.keys(where).length ? where : undefined);
+  rows.sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1));
+  return Promise.all(rows.map(decorate));
 }
 
-export function decorate(trade) {
+export async function decorate(trade) {
   if (trade.status === 'closed') return { ...trade, livePrice: trade.exitPrice, livePnl: trade.pnl };
-  const live = priceOf(trade.symbol) ?? trade.entryPrice;
+  const live = (await priceOf(trade.symbol)) ?? trade.entryPrice;
   return { ...trade, livePrice: live, livePnl: computePnl(trade, live) };
 }
 
@@ -27,16 +29,16 @@ function computePnl(trade, price) {
   return money(dir * (price - trade.entryPrice) * trade.lots * CONTRACT_SIZE);
 }
 
-function maybeEmail(userId, subject, body, category = 'trade') {
-  if (!getSettings().emailAlertsEnabled) return;
+async function maybeEmail(userId, subject, body, category = 'trade') {
+  if (!(await getSettings()).emailAlertsEnabled) return;
   sendEmail({ userId, subject, body, category }).catch(() => {});
 }
 
-export function openTrade(userId, { symbol, side, lots, leverage = 10 }, { asAdmin = false, source = 'user' } = {}) {
-  const user = db.users.findById(userId);
+export async function openTrade(userId, { symbol, side, lots, leverage = 10 }, { asAdmin = false, source = 'user' } = {}) {
+  const user = await db.users.findById(userId);
   if (!user) throw notFound('User not found');
   if (!asAdmin && user.status === 'suspended') throw forbidden('This account is frozen.');
-  if (!asAdmin && user.balance <= 0) {
+  if (!asAdmin && Number(user.balance) <= 0) {
     throw badRequest('You need a funded balance to trade. Please make a deposit first.');
   }
   const sym = assertString(symbol, 'symbol', { max: 12 }).toUpperCase();
@@ -46,21 +48,21 @@ export function openTrade(userId, { symbol, side, lots, leverage = 10 }, { asAdm
   if (size > 50) throw badRequest('Max 50 lots per position');
   const lev = Math.min(MAX_LEVERAGE, Math.max(1, Number(leverage) || 10));
 
-  const price = priceOf(sym);
+  const price = await priceOf(sym);
   if (!price) throw badRequest(`Unknown symbol: ${sym}`);
 
   const notional = money(price * size * CONTRACT_SIZE);
   const margin = money(notional / lev);
-  if (margin > user.balance) throw badRequest(`Not enough margin. This position needs ${margin}.`);
+  if (margin > Number(user.balance)) throw badRequest(`Not enough margin. This position needs ${margin}.`);
 
-  applyBalanceChange(userId, -margin, {
+  await applyBalanceChange(userId, -margin, {
     type: 'trade_pnl',
     status: 'completed',
     note: '',
     meta: { kind: 'margin_hold', signedAmount: 0 },
   });
 
-  const trade = db.trades.insert({
+  const trade = await db.trades.insert({
     id: newId('trd'),
     userId,
     symbol: sym,
@@ -86,25 +88,25 @@ export function openTrade(userId, { symbol, side, lots, leverage = 10 }, { asAdm
   return decorate(trade);
 }
 
-export function closeTrade(userId, tradeId, { asAdmin = false, exitPrice } = {}) {
-  const trade = db.trades.findById(tradeId);
+export async function closeTrade(userId, tradeId, { asAdmin = false, exitPrice } = {}) {
+  const trade = await db.trades.findById(tradeId);
   if (!trade) throw notFound('Trade not found');
   if (!asAdmin && trade.userId !== userId) throw forbidden();
   if (trade.status !== 'open') throw badRequest('Trade already closed');
 
   const exit = asAdmin && Number.isFinite(Number(exitPrice)) && Number(exitPrice) > 0
     ? Number(exitPrice)
-    : (priceOf(trade.symbol) ?? trade.entryPrice);
+    : ((await priceOf(trade.symbol)) ?? trade.entryPrice);
   const pnl = computePnl(trade, exit);
 
-  applyBalanceChange(trade.userId, money(trade.margin + pnl), {
+  await applyBalanceChange(trade.userId, money(trade.margin + pnl), {
     type: 'trade_pnl',
     status: 'completed',
     note: `${trade.side.toUpperCase()} ${trade.lots} ${trade.symbol} closed @ ${exit}`,
     meta: { kind: 'settlement', tradeId: trade.id, signedAmount: pnl },
   });
 
-  const updated = db.trades.update(trade.id, {
+  const updated = await db.trades.update(trade.id, {
     status: 'closed',
     exitPrice: exit,
     pnl,
@@ -121,20 +123,20 @@ export function closeTrade(userId, tradeId, { asAdmin = false, exitPrice } = {})
 }
 
 /** Admin nudges an open trade's running result (does not settle it). */
-export function adminAdjustTrade(tradeId, { pnl, entryPrice, lots }) {
-  const trade = db.trades.findById(tradeId);
+export async function adminAdjustTrade(tradeId, { pnl, entryPrice, lots }) {
+  const trade = await db.trades.findById(tradeId);
   if (!trade) throw notFound('Trade not found');
   const patch = {};
   if (entryPrice !== undefined && Number(entryPrice) > 0) patch.entryPrice = Number(entryPrice);
   if (lots !== undefined && Number(lots) > 0) patch.lots = Number(lots);
   // if a target P&L is given, back-solve the entry price so the live P&L matches
   if (pnl !== undefined && Number.isFinite(Number(pnl)) && trade.status === 'open') {
-    const price = priceOf(trade.symbol) ?? trade.entryPrice;
+    const price = (await priceOf(trade.symbol)) ?? trade.entryPrice;
     const dir = trade.side === 'buy' ? 1 : -1;
     const size = patch.lots || trade.lots;
     patch.entryPrice = money(price - (dir * Number(pnl)) / (size * CONTRACT_SIZE));
   }
-  return decorate(db.trades.update(tradeId, patch));
+  return decorate(await db.trades.update(tradeId, patch));
 }
 
 export { CONTRACT_SIZE };

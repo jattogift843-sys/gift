@@ -6,34 +6,32 @@ import * as schema from './schema.js';
 /**
  * Postgres connection for the running app.
  *
- * Uses DATABASE_URL — on Supabase this should be the *Transaction pooler*
+ * DATABASE_URL must be set — on Supabase this is the *Transaction pooler*
  * connection (port 6543). `prepare: false` is required because that pooler
  * (PgBouncer in transaction mode) does not support prepared statements.
- *
- * If DATABASE_URL is not set, `hasDatabase` is false and the app keeps using
- * the legacy JSON file store — nothing here throws at import time.
  */
 
 const url = process.env.DATABASE_URL || '';
-export const hasDatabase = Boolean(url);
-
-let sql = null;
-let orm = null;
-
-if (hasDatabase) {
-  sql = postgres(url, {
-    prepare: false,
-    ssl: 'require',
-    max: Number(process.env.PG_POOL_MAX || 10),
-    idle_timeout: 20,
-    connect_timeout: 15,
-    onnotice: () => {},
-  });
-  orm = drizzle(sql, { schema, casing: 'snake_case' });
+if (!url) {
+  throw new Error(
+    'DATABASE_URL is not set. Add your Supabase connection string to .env — '
+    + 'see .env.example. Then run `npm run db:migrate`.',
+  );
 }
 
-export { sql, orm };
+export const sql = postgres(url, {
+  prepare: false,
+  ssl: 'require',
+  max: Number(process.env.PG_POOL_MAX || 16),
+  idle_timeout: 20,
+  connect_timeout: 15,
+  // fail a stuck query instead of hanging a request forever
+  connection: { statement_timeout: 20000 },
+  onnotice: () => {},
+});
+
+export const orm = drizzle(sql, { schema, casing: 'snake_case' });
 
 export async function closeDatabase() {
-  if (sql) await sql.end({ timeout: 5 });
+  await sql.end({ timeout: 5 });
 }

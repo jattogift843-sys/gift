@@ -4,11 +4,16 @@ import { getUserBalanceSummary, listTransactions } from './ledger.service.js';
 import { decorate as decorateInvestment } from './investment.service.js';
 import { listTrades } from './trade.service.js';
 
-export function getPortfolio(userId) {
-  const summary = getUserBalanceSummary(userId);
-  const investments = db.investments.find((i) => i.userId === userId).map(decorateInvestment);
+export async function getPortfolio(userId) {
+  const [summary, invRows, allTrades, txs] = await Promise.all([
+    getUserBalanceSummary(userId),
+    db.investments.find({ userId }),
+    listTrades({ userId }),
+    listTransactions({ userId }),
+  ]);
+  const investments = invRows.map(decorateInvestment);
   // AI-bot trades settle separately (stake + profit at completion); exclude them here
-  const trades = listTrades({ userId }).filter((t) => t.source !== 'robot');
+  const trades = allTrades.filter((t) => t.source !== 'robot');
   const openTrades = trades.filter((t) => t.status === 'open');
 
   const openTradeValue = money(openTrades.reduce((a, t) => a + t.margin + (t.livePnl || 0), 0));
@@ -22,7 +27,7 @@ export function getPortfolio(userId) {
   ].filter((a) => a.value > 0);
 
   // equity curve from the running balanceAfter on completed ledger rows
-  const curve = listTransactions({ userId })
+  const curve = txs
     .filter((t) => t.balanceAfter !== null && t.balanceAfter !== undefined)
     .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
     .map((t) => ({ at: t.createdAt, balance: t.balanceAfter }));

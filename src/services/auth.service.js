@@ -12,9 +12,9 @@ import {
   COUNTRIES, CURRENCY_CODES, ACCOUNT_TYPES, SECURITY_QUESTIONS,
 } from '../data/reference.js';
 
-function uniqueReferralCode() {
+async function uniqueReferralCode() {
   let code;
-  do { code = newRefCode(); } while (db.users.findOne((u) => u.referralCode === code));
+  do { code = newRefCode(); } while (await db.users.findOne({ referralCode: code }));
   return code;
 }
 
@@ -41,15 +41,16 @@ export async function register(input) {
   if (!SECURITY_QUESTIONS.includes(securityQuestion)) throw badRequest('Please choose a security question from the list');
   const securityAnswer = assertString(input.securityAnswer, 'security answer', { min: 2, max: 120 });
 
-  if (getUserByEmail(email)) throw conflict('An account with that email already exists');
+  if (await getUserByEmail(email)) throw conflict('An account with that email already exists');
 
-  const referrer = getUserByReferralCode(input.referralCode);
-  const [passwordHash, securityAnswerHash] = await Promise.all([
+  const referrer = await getUserByReferralCode(input.referralCode);
+  const [passwordHash, securityAnswerHash, referralCode] = await Promise.all([
     bcrypt.hash(password, 10),
     bcrypt.hash(norm(securityAnswer), 10),
+    uniqueReferralCode(),
   ]);
 
-  const user = db.users.insert({
+  const user = await db.users.insert({
     id: newId('usr'),
     firstName,
     lastName,
@@ -70,7 +71,7 @@ export async function register(input) {
     postalCode: '',
     securityQuestion,
     securityAnswerHash,
-    referralCode: uniqueReferralCode(),
+    referralCode,
     referredBy: referrer ? referrer.id : null,
     kycStatus: 'unverified',
     twoFactorEnabled: false,
@@ -83,7 +84,7 @@ export async function register(input) {
   });
 
   if (referrer) {
-    db.referrals.insert({
+    await db.referrals.insert({
       id: newId('ref'),
       referrerId: referrer.id,
       refereeId: user.id,
@@ -95,7 +96,8 @@ export async function register(input) {
   }
 
   // tell every admin there is a new signup to review
-  db.users.find((u) => u.role === 'admin').forEach((admin) =>
+  const admins = await db.users.find({ role: 'admin' });
+  admins.forEach((admin) =>
     notify(admin.id, {
       type: 'signup_pending',
       title: 'New account awaiting approval',
@@ -109,7 +111,7 @@ export async function register(input) {
 }
 
 export async function login({ email, password }, ctx = {}) {
-  const user = getUserByEmail(assertEmail(email));
+  const user = await getUserByEmail(assertEmail(email));
   const record = (result) =>
     db.loginEvents.insert({
       id: newId('lgn'),
@@ -136,7 +138,7 @@ export async function login({ email, password }, ctx = {}) {
   }
 
   record('success');
-  db.users.update(user.id, { lastLoginAt: nowISO() });
+  await db.users.update(user.id, { lastLoginAt: nowISO() });
   notify(user.id, {
     type: 'login',
     title: 'New sign-in to your account',
@@ -157,26 +159,25 @@ async function assertCurrentPassword(user, currentPassword) {
 }
 
 export async function changePassword(userId, { currentPassword, newPassword }) {
-  const user = db.users.findById(userId);
+  const user = await db.users.findById(userId);
   if (!user) throw unauthorized();
   await assertCurrentPassword(user, currentPassword);
   const clean = assertString(newPassword, 'new password', { min: 8, max: 128 });
-  db.users.update(userId, { passwordHash: await bcrypt.hash(clean, 10), updatedAt: nowISO() });
+  await db.users.update(userId, { passwordHash: await bcrypt.hash(clean, 10), updatedAt: nowISO() });
   notify(userId, { type: 'security', title: 'Password changed', body: 'Your sign-in password was updated. If this wasn\'t you, contact support immediately.', level: 'warning' });
   return true;
 }
 
 export async function changeEmail(userId, { currentPassword, newEmail }) {
-  const user = db.users.findById(userId);
+  const user = await db.users.findById(userId);
   if (!user) throw unauthorized();
   await assertCurrentPassword(user, currentPassword);
   const email = assertEmail(newEmail);
   if (email === user.email) throw badRequest('That is already your sign-in email');
-  if (db.users.findOne((u) => u.email === email && u.id !== userId)) {
-    throw conflict('Another account already uses that email');
-  }
+  const clash = await db.users.findOne({ email });
+  if (clash && clash.id !== userId) throw conflict('Another account already uses that email');
   const previous = user.email;
-  db.users.update(userId, { email, updatedAt: nowISO() });
+  await db.users.update(userId, { email, updatedAt: nowISO() });
   notify(userId, {
     type: 'security',
     title: 'Sign-in email changed',
@@ -194,12 +195,12 @@ export async function changeEmail(userId, { currentPassword, newEmail }) {
 }
 
 export async function updateSecurityQuestion(userId, { currentPassword, securityQuestion, securityAnswer }) {
-  const user = db.users.findById(userId);
+  const user = await db.users.findById(userId);
   if (!user) throw unauthorized();
   await assertCurrentPassword(user, currentPassword);
   if (!SECURITY_QUESTIONS.includes(securityQuestion)) throw badRequest('Choose a security question from the list');
   const answer = assertString(securityAnswer, 'security answer', { min: 2, max: 120 });
-  db.users.update(userId, {
+  await db.users.update(userId, {
     securityQuestion,
     securityAnswerHash: await bcrypt.hash(norm(answer), 10),
   });
@@ -208,9 +209,9 @@ export async function updateSecurityQuestion(userId, { currentPassword, security
 }
 
 export async function setTwoFactor(userId, enabled) {
-  const user = db.users.findById(userId);
+  const user = await db.users.findById(userId);
   if (!user) throw unauthorized();
-  db.users.update(userId, { twoFactorEnabled: Boolean(enabled) });
+  await db.users.update(userId, { twoFactorEnabled: Boolean(enabled) });
   notify(userId, {
     type: 'security',
     title: `Two-factor authentication ${enabled ? 'enabled' : 'disabled'}`,
@@ -221,28 +222,26 @@ export async function setTwoFactor(userId, enabled) {
 }
 
 /* ---- forgot password via security question ---- */
-export function startPasswordReset(email) {
-  const user = getUserByEmail(norm(email));
+export async function startPasswordReset(email) {
+  const user = await getUserByEmail(norm(email));
   if (!user || !user.securityAnswerHash) throw notFound('No account with a security question was found for that email');
   return { email: user.email, securityQuestion: user.securityQuestion };
 }
 
 export async function completePasswordReset({ email, securityAnswer, newPassword }) {
-  const user = getUserByEmail(norm(email));
+  const user = await getUserByEmail(norm(email));
   if (!user || !user.securityAnswerHash) throw notFound('Account not found');
   const ok = await bcrypt.compare(norm(securityAnswer), user.securityAnswerHash);
   if (!ok) throw badRequest('That answer does not match our records');
   const clean = assertString(newPassword, 'new password', { min: 8, max: 128 });
-  db.users.update(user.id, { passwordHash: await bcrypt.hash(clean, 10) });
+  await db.users.update(user.id, { passwordHash: await bcrypt.hash(clean, 10) });
   notify(user.id, { type: 'security', title: 'Password reset', body: 'Your password was reset using your security question.', level: 'warning' });
   return true;
 }
 
-export function loginHistory(userId, limit = 25) {
-  return db.loginEvents
-    .find((e) => e.userId === userId)
-    .sort((a, b) => (a.at < b.at ? 1 : -1))
-    .slice(0, limit);
+export async function loginHistory(userId, limit = 25) {
+  const rows = await db.loginEvents.find({ userId });
+  return rows.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
 }
 
 function issueSession(user) {

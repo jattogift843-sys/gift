@@ -16,7 +16,7 @@
  * the JS property names below stay camelCase, matching the rest of the codebase.
  */
 import {
-  pgTable, text, boolean, integer, doublePrecision, jsonb, bigserial, customType,
+  pgTable, text, boolean, integer, doublePrecision, jsonb, bigserial, customType, index,
 } from 'drizzle-orm/pg-core';
 
 /** numeric(20,2) in Postgres, plain JS number in application code. */
@@ -72,7 +72,10 @@ export const users = pgTable('users', {
   approvedAt: isoText('approved_at'),
   approvedBy: text('approved_by'),
   lastLoginAt: isoText('last_login_at'),
-});
+}, (t) => [
+  index('users_role_idx').on(t.role),
+  index('users_status_idx').on(t.status),
+]);
 
 /* ------------------------------------------------------------------ plans */
 export const plans = pgTable('plans', {
@@ -113,7 +116,10 @@ export const investments = pgTable('investments', {
   cancelledAt: isoText('cancelled_at'),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('investments_user_idx').on(t.userId),
+  index('investments_status_idx').on(t.status),
+]);
 
 /* ----------------------------------------------------------- transactions */
 export const transactions = pgTable('transactions', {
@@ -131,7 +137,11 @@ export const transactions = pgTable('transactions', {
   createdAt: isoText('created_at').notNull(),
   processedAt: isoText('processed_at'),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('transactions_user_idx').on(t.userId),
+  index('transactions_type_status_idx').on(t.type, t.status),
+  index('transactions_status_idx').on(t.status),
+]);
 
 /* ----------------------------------------------------------------- trades */
 export const trades = pgTable('trades', {
@@ -155,7 +165,11 @@ export const trades = pgTable('trades', {
   meta: jsonb('meta').notNull().default({}),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('trades_user_idx').on(t.userId),
+  index('trades_status_idx').on(t.status),
+  index('trades_source_idx').on(t.source),
+]);
 
 /* -------------------------------------------------------------- referrals */
 export const referrals = pgTable('referrals', {
@@ -169,7 +183,10 @@ export const referrals = pgTable('referrals', {
   paidAt: isoText('paid_at'),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('referrals_referrer_idx').on(t.referrerId),
+  index('referrals_referee_idx').on(t.refereeId),
+]);
 
 /* --------------------------------------------------------------- settings */
 export const settings = pgTable('settings', {
@@ -206,7 +223,9 @@ export const notifications = pgTable('notifications', {
   read: boolean('read').notNull().default(false),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('notifications_user_read_idx').on(t.userId, t.read),
+]);
 
 /* ----------------------------------------------------------------- popups */
 export const popups = pgTable('popups', {
@@ -255,7 +274,10 @@ export const kyc = pgTable('kyc', {
   reviewNote: text('review_note').default(''),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('kyc_user_idx').on(t.userId),
+  index('kyc_status_idx').on(t.status),
+]);
 
 /* ---------------------------------------------------------------- wallets */
 export const wallets = pgTable('wallets', {
@@ -269,7 +291,9 @@ export const wallets = pgTable('wallets', {
   verified: boolean('verified').notNull().default(false),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('wallets_user_idx').on(t.userId),
+]);
 
 /* ------------------------------------------------------------------ files */
 export const files = pgTable('files', {
@@ -284,7 +308,9 @@ export const files = pgTable('files', {
   meta: jsonb('meta').notNull().default({}),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('files_user_idx').on(t.userId),
+]);
 
 /* ------------------------------------------------------------ loginEvents */
 export const loginEvents = pgTable('login_events', {
@@ -298,7 +324,9 @@ export const loginEvents = pgTable('login_events', {
   at: isoText('at').notNull(),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('login_events_user_idx').on(t.userId),
+]);
 
 /* ----------------------------------------------------------------- robots */
 export const robots = pgTable('robots', {
@@ -326,7 +354,10 @@ export const robots = pgTable('robots', {
   stoppedBy: text('stopped_by'),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('robots_user_idx').on(t.userId),
+  index('robots_status_idx').on(t.status),
+]);
 
 /* ----------------------------------------------------------------- emails */
 export const emails = pgTable('emails', {
@@ -342,7 +373,9 @@ export const emails = pgTable('emails', {
   error: text('error'),
   createdAt: isoText('created_at').notNull(),
   updatedAt: isoText('updated_at'),
-});
+}, (t) => [
+  index('emails_user_idx').on(t.userId),
+]);
 
 /** name → table, for the generic store layer */
 export const tables = {

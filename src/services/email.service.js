@@ -25,9 +25,9 @@ function getTransporter() {
 }
 
 export async function sendEmail({ userId, to, subject, body, category = 'general', alsoNotify = true }) {
-  const user = userId ? db.users.findById(userId) : null;
+  const user = userId ? await db.users.findById(userId) : null;
   const address = to || user?.email;
-  const record = db.emails.insert({
+  const record = await db.emails.insert({
     id: newId('eml'),
     userId: userId || null,
     to: address || null,
@@ -44,13 +44,13 @@ export async function sendEmail({ userId, to, subject, body, category = 'general
   if (tx && address) {
     try {
       await tx.sendMail({ from: config.smtp.from, to: address, subject, text: body });
-      db.emails.update(record.id, { delivery: 'sent' });
+      await db.emails.update(record.id, { delivery: 'sent' });
     } catch (err) {
-      db.emails.update(record.id, { delivery: 'failed', error: err.message });
+      await db.emails.update(record.id, { delivery: 'failed', error: err.message });
       console.error('[email] send failed:', err.message);
     }
   } else {
-    db.emails.update(record.id, { delivery: 'logged' });
+    await db.emails.update(record.id, { delivery: 'logged' });
     if (config.env !== 'test') console.log(`[email→${address || '?'}] ${subject}`);
   }
 
@@ -66,9 +66,10 @@ export async function sendEmail({ userId, to, subject, body, category = 'general
   return record;
 }
 
-export function listEmails({ userId, category, limit = 100 } = {}) {
-  let rows = db.emails.all();
-  if (userId) rows = rows.filter((e) => e.userId === userId);
-  if (category) rows = rows.filter((e) => e.category === category);
+export async function listEmails({ userId, category, limit = 100 } = {}) {
+  const where = {};
+  if (userId) where.userId = userId;
+  if (category) where.category = category;
+  const rows = await db.emails.find(Object.keys(where).length ? where : undefined);
   return rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, limit);
 }

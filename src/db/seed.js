@@ -29,10 +29,10 @@ const DEFAULT_PLANS = [
 ];
 
 async function seedAdmin() {
-  const existing = db.users.findOne((u) => u.email === config.admin.email);
+  const existing = await db.users.findOne((u) => u.email === config.admin.email);
   if (existing) {
     if (existing.role !== 'admin' || existing.status !== 'active') {
-      db.users.update(existing.id, { role: 'admin', status: 'active' });
+      await db.users.update(existing.id, { role: 'admin', status: 'active' });
     }
     return existing;
   }
@@ -72,9 +72,9 @@ async function seedAdmin() {
 }
 
 async function seedMember() {
-  if (db.users.findOne((u) => u.email === MEMBER.email)) return;
+  if (await db.users.findOne((u) => u.email === MEMBER.email)) return;
   const passwordHash = await bcrypt.hash(MEMBER.password, 10);
-  db.users.insert({
+  await db.users.insert({
     id: newId('usr'),
     firstName: 'Sample',
     lastName: 'Member',
@@ -108,19 +108,19 @@ async function seedMember() {
   });
 }
 
-function seedPlans() {
-  if (db.plans.count() > 0) return;
+async function seedPlans() {
+  if ((await db.plans.count()) > 0) return;
   for (const p of DEFAULT_PLANS) {
-    db.plans.insert({ id: newId('plan'), isActive: true, ...p, createdAt: nowISO(), updatedAt: nowISO() });
+    await db.plans.insert({ id: newId('plan'), isActive: true, ...p, createdAt: nowISO(), updatedAt: nowISO() });
   }
 }
 
 export async function ensureSeed() {
-  getSettings();
+  await getSettings();
   await seedAdmin();
   await seedMember();
-  seedPlans();
-  ensureTestimonialSeed();
+  await seedPlans();
+  await ensureTestimonialSeed();
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('seed.js')) {

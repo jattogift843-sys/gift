@@ -13,10 +13,11 @@ const SEED = [
   { name: 'Aisha Bello', location: 'Lagos, Nigeria', rating: 5, plan: 'Gold', text: 'My referral bonuses alone cover my monthly bills now. Everyone I invited has been paid too.' },
 ];
 
-export function ensureTestimonialSeed() {
-  if (db.testimonials.count() > 0) return;
-  SEED.forEach((t, i) =>
-    db.testimonials.insert({
+export async function ensureTestimonialSeed() {
+  if ((await db.testimonials.count()) > 0) return;
+  for (let i = 0; i < SEED.length; i += 1) {
+    const t = SEED[i];
+    await db.testimonials.insert({
       id: newId('tst'),
       name: t.name,
       location: t.location,
@@ -26,18 +27,18 @@ export function ensureTestimonialSeed() {
       active: true,
       order: i,
       createdAt: nowISO(),
-    }),
-  );
+    });
+  }
 }
 
-export function listTestimonials({ includeInactive = false } = {}) {
-  return db.testimonials
-    .all()
+export async function listTestimonials({ includeInactive = false } = {}) {
+  const rows = await db.testimonials.all();
+  return rows
     .filter((t) => includeInactive || t.active)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.createdAt < b.createdAt ? -1 : 1));
 }
 
-export function createTestimonial(input) {
+export async function createTestimonial(input) {
   return db.testimonials.insert({
     id: newId('tst'),
     name: assertString(input.name, 'name', { max: 80 }),
@@ -46,13 +47,13 @@ export function createTestimonial(input) {
     plan: input.plan ? assertString(input.plan, 'plan', { max: 40 }) : '',
     text: assertString(input.text, 'text', { min: 10, max: 600 }),
     active: input.active !== false,
-    order: Number(input.order) || db.testimonials.count(),
+    order: Number(input.order) || (await db.testimonials.count()),
     createdAt: nowISO(),
   });
 }
 
-export function updateTestimonial(id, patch) {
-  if (!db.testimonials.findById(id)) throw notFound('Testimonial not found');
+export async function updateTestimonial(id, patch) {
+  if (!(await db.testimonials.findById(id))) throw notFound('Testimonial not found');
   const clean = {};
   for (const k of ['name', 'location', 'plan', 'text']) if (patch[k] !== undefined) clean[k] = String(patch[k]);
   if (patch.rating !== undefined) clean.rating = Math.min(5, Math.max(1, Number(patch.rating) || 5));
@@ -61,8 +62,8 @@ export function updateTestimonial(id, patch) {
   return db.testimonials.update(id, clean);
 }
 
-export function deleteTestimonial(id) {
-  if (!db.testimonials.findById(id)) throw notFound('Testimonial not found');
-  db.testimonials.remove(id);
+export async function deleteTestimonial(id) {
+  if (!(await db.testimonials.findById(id))) throw notFound('Testimonial not found');
+  await db.testimonials.remove(id);
   return { id, deleted: true };
 }

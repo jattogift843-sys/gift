@@ -2,15 +2,15 @@ import { db } from '../db/store.js';
 import { assertPositiveNumber, assertString, newId, nowISO, pick } from '../utils/helpers.js';
 import { badRequest, notFound } from '../utils/errors.js';
 
-export function listPlans({ includeInactive = false } = {}) {
-  return db.plans
-    .all()
+export async function listPlans({ includeInactive = false } = {}) {
+  const rows = await db.plans.all();
+  return rows
     .filter((p) => includeInactive || p.isActive)
     .sort((a, b) => a.minAmount - b.minAmount);
 }
 
-export function getPlan(id) {
-  const plan = db.plans.findById(id);
+export async function getPlan(id) {
+  const plan = await db.plans.findById(id);
   if (!plan) throw notFound('Investment plan not found');
   return plan;
 }
@@ -37,7 +37,7 @@ function validatePlanInput(input, partial = false) {
   return out;
 }
 
-export function createPlan(input) {
+export async function createPlan(input) {
   const data = validatePlanInput(input);
   return db.plans.insert({
     id: newId('plan'),
@@ -49,20 +49,20 @@ export function createPlan(input) {
   });
 }
 
-export function updatePlan(id, input) {
-  getPlan(id);
+export async function updatePlan(id, input) {
+  await getPlan(id);
   const data = validatePlanInput(input, true);
   return db.plans.update(id, data);
 }
 
-export function deletePlan(id) {
-  getPlan(id);
-  const inUse = db.investments.findOne((i) => i.planId === id && i.status === 'active');
+export async function deletePlan(id) {
+  await getPlan(id);
+  const inUse = await db.investments.findOne({ planId: id, status: 'active' });
   if (inUse) {
     // keep history intact - just deactivate
     return db.plans.update(id, { isActive: false });
   }
-  db.plans.remove(id);
+  await db.plans.remove(id);
   return { id, deleted: true };
 }
 

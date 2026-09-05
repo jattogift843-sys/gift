@@ -7,10 +7,11 @@ import { notify } from './notification.service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export function listInvestments(filter = {}) {
-  let rows = db.investments.all();
-  if (filter.userId) rows = rows.filter((i) => i.userId === filter.userId);
-  if (filter.status) rows = rows.filter((i) => i.status === filter.status);
+export async function listInvestments(filter = {}) {
+  const where = {};
+  if (filter.userId) where.userId = filter.userId;
+  if (filter.status) where.status = filter.status;
+  const rows = await db.investments.find(Object.keys(where).length ? where : undefined);
   return rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map(decorate);
 }
 
@@ -32,28 +33,28 @@ export function decorate(inv) {
   };
 }
 
-export function createInvestment(userId, { planId, amount }) {
-  const plan = getPlan(planId);
+export async function createInvestment(userId, { planId, amount }) {
+  const plan = await getPlan(planId);
   if (!plan.isActive) throw badRequest('This plan is not currently available');
   const amt = assertPositiveNumber(amount, 'amount');
   if (amt < plan.minAmount || amt > plan.maxAmount) {
     throw badRequest(`Amount must be between ${plan.minAmount} and ${plan.maxAmount}`);
   }
-  const user = db.users.findById(userId);
+  const user = await db.users.findById(userId);
   if (!user) throw notFound('User not found');
-  if (user.balance < amt) throw badRequest('Insufficient balance. Please make a deposit first.');
+  if (Number(user.balance) < amt) throw badRequest('Insufficient balance. Please make a deposit first.');
 
   const start = new Date();
   const end = new Date(start.getTime() + plan.durationDays * 24 * HOUR_MS);
 
-  applyBalanceChange(userId, -amt, {
+  await applyBalanceChange(userId, -amt, {
     type: 'investment',
     status: 'completed',
     note: `Staked in ${plan.name}`,
     meta: { planId: plan.id, kind: 'stake' },
   });
 
-  const investment = db.investments.insert({
+  const investment = await db.investments.insert({
     id: newId('inv'),
     userId,
     planId: plan.id,
@@ -81,9 +82,9 @@ export function createInvestment(userId, { planId, amount }) {
  * period that has fully elapsed, and closes matured investments (returning
  * principal when the plan allows). Safe to run repeatedly / on any interval.
  */
-export function accrueDueInvestments(reference = new Date()) {
+export async function accrueDueInvestments(reference = new Date()) {
   const now = reference.getTime();
-  const active = db.investments.find((i) => i.status === 'active');
+  const active = await db.investments.find({ status: 'active' });
   const result = { checked: active.length, payouts: 0, paidAmount: 0, completed: 0 };
 
   for (const inv of active) {
@@ -101,13 +102,13 @@ export function accrueDueInvestments(reference = new Date()) {
     }
 
     if (paidPeriods > 0) {
-      applyBalanceChange(inv.userId, paidAmount, {
+      await applyBalanceChange(inv.userId, paidAmount, {
         type: 'roi',
         status: 'completed',
         note: `ROI x${paidPeriods} from ${inv.planName}`,
         meta: { investmentId: inv.id, periods: paidPeriods },
       });
-      db.investments.update(inv.id, {
+      await db.investments.update(inv.id, {
         lastAccrualAt: new Date(cursor).toISOString(),
         accruedTotal: money(inv.accruedTotal + paidAmount),
         payoutsCount: inv.payoutsCount + paidPeriods,
@@ -124,16 +125,16 @@ export function accrueDueInvestments(reference = new Date()) {
     }
 
     if (now >= endMs) {
-      const fresh = db.investments.findById(inv.id);
+      const fresh = await db.investments.findById(inv.id);
       if (fresh.principalReturn) {
-        applyBalanceChange(inv.userId, fresh.amount, {
+        await applyBalanceChange(inv.userId, fresh.amount, {
           type: 'investment',
           status: 'completed',
           note: `Principal returned from ${fresh.planName}`,
           meta: { investmentId: fresh.id, kind: 'principal_return' },
         });
       }
-      db.investments.update(inv.id, { status: 'completed', completedAt: new Date(endMs).toISOString() });
+      await db.investments.update(inv.id, { status: 'completed', completedAt: new Date(endMs).toISOString() });
       result.completed += 1;
       notify(inv.userId, {
         type: 'investment',
@@ -148,14 +149,14 @@ export function accrueDueInvestments(reference = new Date()) {
   return result;
 }
 
-export function cancelInvestment(userId, investmentId, { asAdmin = false } = {}) {
-  const inv = db.investments.findById(investmentId);
+export async function cancelInvestment(userId, investmentId, { asAdmin = false } = {}) {
+  const inv = await db.investments.findById(investmentId);
   if (!inv) throw notFound('Investment not found');
   if (!asAdmin && inv.userId !== userId) throw forbidden();
   if (inv.status !== 'active') throw badRequest('Only active investments can be cancelled');
 
   // Return remaining principal only (ROI already paid stays paid).
-  applyBalanceChange(inv.userId, inv.amount, {
+  await applyBalanceChange(inv.userId, inv.amount, {
     type: 'investment',
     status: 'completed',
     note: `Investment cancelled - principal returned (${inv.planName})`,

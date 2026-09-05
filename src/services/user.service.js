@@ -25,12 +25,12 @@ export function toPublicUser(user) {
 
 export const getUserById = (id) => db.users.findById(id);
 export const getUserByEmail = (email) =>
-  db.users.findOne((u) => u.email === String(email || '').toLowerCase());
+  db.users.findOne({ email: String(email || '').toLowerCase() });
 export const getUserByReferralCode = (code) =>
-  code ? db.users.findOne((u) => u.referralCode === String(code).toUpperCase()) : null;
+  code ? db.users.findOne({ referralCode: String(code).toUpperCase() }) : Promise.resolve(null);
 
-export function listUsers({ search = '', role, status } = {}) {
-  let rows = db.users.all();
+export async function listUsers({ search = '', role, status } = {}) {
+  let rows = await db.users.all();
   if (role) rows = rows.filter((u) => u.role === role);
   if (status) rows = rows.filter((u) => u.status === status);
   if (search) {
@@ -41,15 +41,16 @@ export function listUsers({ search = '', role, status } = {}) {
         (u.email || '').includes(q),
     );
   }
-  return rows
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .map((u) => ({ ...toPublicUser(u), summary: getUserBalanceSummary(u.id) }));
+  rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return Promise.all(
+    rows.map(async (u) => ({ ...toPublicUser(u), summary: await getUserBalanceSummary(u.id) })),
+  );
 }
 
-export function getUserProfile(id) {
-  const user = db.users.findById(id);
+export async function getUserProfile(id, summary) {
+  const user = await db.users.findById(id);
   if (!user) return null;
-  return { ...toPublicUser(user), summary: getUserBalanceSummary(id) };
+  return { ...toPublicUser(user), summary: summary ?? await getUserBalanceSummary(id) };
 }
 
 const SELF_EDITABLE = [
@@ -58,7 +59,7 @@ const SELF_EDITABLE = [
 ];
 
 /** Fields the user may change about themselves (not email, balance, status, currency*). */
-export function updateOwnProfile(id, patch) {
+export async function updateOwnProfile(id, patch) {
   const clean = {};
   for (const key of SELF_EDITABLE) {
     if (patch[key] !== undefined) clean[key] = assertString(String(patch[key] ?? ''), key, { min: 0, max: 120 });
@@ -76,7 +77,7 @@ export function updateOwnProfile(id, patch) {
     if (patch.accountType && !ACCOUNT_TYPES.includes(patch.accountType)) throw badRequest('Unknown account type');
     clean.accountType = patch.accountType;
   }
-  db.users.update(id, clean);
+  await db.users.update(id, clean);
   return getUserProfile(id);
 }
 
@@ -84,13 +85,13 @@ export function updateOwnProfile(id, patch) {
 const ADMIN_EDITABLE = [
   ...SELF_EDITABLE, 'country', 'city', 'stateProvince', 'postalCode',
 ];
-export function adminUpdateUser(id, patch) {
+export async function adminUpdateUser(id, patch) {
   const clean = {};
   for (const key of ADMIN_EDITABLE) if (patch[key] !== undefined) clean[key] = patch[key];
   if (patch.email !== undefined) {
     const email = String(patch.email).toLowerCase();
-    const clash = db.users.findOne((u) => u.email === email && u.id !== id);
-    if (clash) throw badRequest('Another account already uses that email');
+    const clash = await db.users.findOne({ email });
+    if (clash && clash.id !== id) throw badRequest('Another account already uses that email');
     clean.email = email;
   }
   if (patch.currency !== undefined) {
@@ -104,6 +105,6 @@ export function adminUpdateUser(id, patch) {
   if (patch.kycStatus !== undefined && ['unverified', 'pending', 'verified', 'rejected'].includes(patch.kycStatus)) clean.kycStatus = patch.kycStatus;
   if (patch.twoFactorEnabled !== undefined) clean.twoFactorEnabled = Boolean(patch.twoFactorEnabled);
   if (patch.referralCode !== undefined) clean.referralCode = String(patch.referralCode).toUpperCase();
-  db.users.update(id, clean);
+  await db.users.update(id, clean);
   return getUserProfile(id);
 }

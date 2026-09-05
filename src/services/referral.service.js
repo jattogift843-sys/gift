@@ -1,10 +1,10 @@
 import { db } from '../db/store.js';
 import { money } from '../utils/helpers.js';
 
-export function getReferralOverview(userId) {
-  const links = db.referrals.find((r) => r.referrerId === userId);
-  const referred = links.map((r) => {
-    const u = db.users.findById(r.refereeId);
+export async function getReferralOverview(userId) {
+  const links = await db.referrals.find({ referrerId: userId });
+  const referred = await Promise.all(links.map(async (r) => {
+    const u = await db.users.findById(r.refereeId);
     return {
       id: r.id,
       email: r.refereeEmail,
@@ -13,7 +13,7 @@ export function getReferralOverview(userId) {
       status: r.status,
       bonusAmount: r.bonusAmount,
     };
-  });
+  }));
   return {
     totalReferred: links.length,
     paidCount: links.filter((r) => r.status === 'paid').length,

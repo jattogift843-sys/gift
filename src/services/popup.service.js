@@ -12,7 +12,7 @@ import { notify } from './notification.service.js';
 
 const LEVELS = ['info', 'success', 'warning', 'danger'];
 
-export function createPopup(input, adminId) {
+export async function createPopup(input, adminId) {
   const title = String(input.title || '').trim();
   if (!title) throw badRequest('A title is required');
   const body = String(input.body || '').trim();
@@ -25,12 +25,12 @@ export function createPopup(input, adminId) {
 
   let userId = null;
   if (input.audience === 'user' || input.userId) {
-    const u = db.users.findById(input.userId);
+    const u = await db.users.findById(input.userId);
     if (!u || u.role !== 'user') throw badRequest('Choose a valid recipient');
     userId = u.id;
   }
 
-  const popup = db.popups.insert({
+  const popup = await db.popups.insert({
     id: newId('pop'),
     title,
     body,
@@ -47,8 +47,8 @@ export function createPopup(input, adminId) {
 
   // also drop a matching notification so it lives in the user's history
   const recipients = userId
-    ? [db.users.findById(userId)].filter(Boolean)
-    : db.users.find((u) => u.role === 'user');
+    ? [await db.users.findById(userId)].filter(Boolean)
+    : await db.users.find({ role: 'user' });
   recipients.forEach((u) =>
     notify(u.id, { type: 'admin_message', title, body, level, meta: { popupId: popup.id } }),
   );
@@ -56,44 +56,43 @@ export function createPopup(input, adminId) {
   return decorate(popup);
 }
 
-function decorate(p) {
-  const totalUsers = db.users.count((u) => u.role === 'user');
+async function decorate(p, totalUsers) {
+  const total = totalUsers ?? await db.users.count({ role: 'user' });
   return {
     ...p,
-    audienceCount: p.audience === 'user' ? 1 : totalUsers,
+    audienceCount: p.audience === 'user' ? 1 : total,
     seenCount: (p.seenBy || []).length,
   };
 }
 
-export function listPopups() {
-  return db.popups
-    .all()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .map((p) => {
-      const d = decorate(p);
-      if (p.audience === 'user') {
-        const u = db.users.findById(p.userId);
-        d.recipientEmail = u ? u.email : '(deleted user)';
-      }
-      return d;
-    });
+export async function listPopups() {
+  const [rows, totalUsers] = await Promise.all([db.popups.all(), db.users.count({ role: 'user' })]);
+  rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return Promise.all(rows.map(async (p) => {
+    const d = await decorate(p, totalUsers);
+    if (p.audience === 'user') {
+      const u = await db.users.findById(p.userId);
+      d.recipientEmail = u ? u.email : '(deleted user)';
+    }
+    return d;
+  }));
 }
 
-export function setPopupActive(id, active) {
-  if (!db.popups.findById(id)) throw notFound('Pop-up not found');
-  return decorate(db.popups.update(id, { active: Boolean(active) }));
+export async function setPopupActive(id, active) {
+  if (!(await db.popups.findById(id))) throw notFound('Pop-up not found');
+  return decorate(await db.popups.update(id, { active: Boolean(active) }));
 }
 
-export function deletePopup(id) {
-  if (!db.popups.findById(id)) throw notFound('Pop-up not found');
-  db.popups.remove(id);
+export async function deletePopup(id) {
+  if (!(await db.popups.findById(id))) throw notFound('Pop-up not found');
+  await db.popups.remove(id);
   return { removed: true };
 }
 
 /** Active pop-ups this user has not yet acknowledged, oldest first. */
-export function pendingPopupsForUser(userId) {
-  return db.popups
-    .all()
+export async function pendingPopupsForUser(userId) {
+  const rows = await db.popups.all();
+  return rows
     .filter(
       (p) =>
         p.active &&
@@ -112,11 +111,11 @@ export function pendingPopupsForUser(userId) {
     }));
 }
 
-export function acknowledgePopup(userId, id) {
-  const p = db.popups.findById(id);
+export async function acknowledgePopup(userId, id) {
+  const p = await db.popups.findById(id);
   if (!p) return { acknowledged: true };
   if (!(p.seenBy || []).includes(userId)) {
-    db.popups.update(id, { seenBy: [...(p.seenBy || []), userId] });
+    await db.popups.update(id, { seenBy: [...(p.seenBy || []), userId] });
   }
   return { acknowledged: true };
 }

@@ -7,21 +7,20 @@ const NETWORKS = ['Bitcoin', 'ERC20', 'TRC20', 'BEP20', 'Solana', 'Litecoin', 'X
 
 export const walletNetworks = () => [...NETWORKS];
 
-export function listWallets(userId) {
-  return db.wallets
-    .find((w) => w.userId === userId)
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+export async function listWallets(userId) {
+  const rows = await db.wallets.find({ userId });
+  return rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
 }
 
-export function addWallet(userId, { label, network, address, asset }) {
+export async function addWallet(userId, { label, network, address, asset }) {
   const cleanLabel = assertString(label, 'label', { max: 40 });
   const net = assertString(network, 'network', { max: 30 });
   if (!NETWORKS.includes(net)) throw badRequest('Choose a network from the list');
   const addr = assertString(address, 'address', { min: 12, max: 200 });
-  if (db.wallets.findOne((w) => w.userId === userId && w.address === addr)) {
+  if (await db.wallets.findOne({ userId, address: addr })) {
     throw badRequest('That wallet address is already linked');
   }
-  const wallet = db.wallets.insert({
+  const wallet = await db.wallets.insert({
     id: newId('wlt'),
     userId,
     label: cleanLabel,
@@ -35,19 +34,19 @@ export function addWallet(userId, { label, network, address, asset }) {
   return wallet;
 }
 
-export function removeWallet(userId, id) {
-  const w = db.wallets.findById(id);
+export async function removeWallet(userId, id) {
+  const w = await db.wallets.findById(id);
   if (!w) throw notFound('Wallet not found');
   if (w.userId !== userId) throw forbidden();
-  db.wallets.remove(id);
+  await db.wallets.remove(id);
   return { id, removed: true };
 }
 
 /* admin */
-export function setWalletVerified(id, verified) {
-  const w = db.wallets.findById(id);
+export async function setWalletVerified(id, verified) {
+  const w = await db.wallets.findById(id);
   if (!w) throw notFound('Wallet not found');
-  db.wallets.update(id, { verified: Boolean(verified) });
+  await db.wallets.update(id, { verified: Boolean(verified) });
   notify(w.userId, {
     type: 'wallet',
     title: verified ? 'Wallet verified' : 'Wallet verification removed',

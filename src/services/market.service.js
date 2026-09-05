@@ -20,8 +20,8 @@ function round(n, d) {
   return Math.round(n * f) / f;
 }
 
-export function getQuotes() {
-  const symbols = getSettings().marketSymbols;
+export async function getQuotes() {
+  const symbols = (await getSettings()).marketSymbols || [];
   const key = symbols.map((s) => `${s.symbol}:${s.price}`).join('|');
 
   // reset the live map whenever the admin edits the seed prices / symbol list
@@ -46,7 +46,8 @@ export function getQuotes() {
   });
 }
 
-export function priceOf(symbol) {
-  const q = getQuotes().find((s) => s.symbol === String(symbol).toUpperCase());
+export async function priceOf(symbol) {
+  const quotes = await getQuotes();
+  const q = quotes.find((s) => s.symbol === String(symbol).toUpperCase());
   return q ? q.price : null;
 }

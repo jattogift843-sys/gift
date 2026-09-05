@@ -57,13 +57,34 @@ const DEFAULTS = {
   updatedAt: nowISO(),
 };
 
-export function getSettings() {
-  let s = db.settings.findById(SETTINGS_ID);
-  if (!s) s = db.settings.insert({ ...DEFAULTS });
+/**
+ * The settings row is read on almost every request (wallet context, market feed,
+ * bot config…) but changes only when an admin edits it. Cache it briefly and
+ * bust the cache on every write.
+ */
+let cache = null;
+let cacheAt = 0;
+const CACHE_MS = 15000;
+export function invalidateSettingsCache() { cache = null; }
+
+export async function getSettings() {
+  if (cache && Date.now() - cacheAt < CACHE_MS) return cache;
+
+  let s = await db.settings.findById(SETTINGS_ID);
+  if (!s) {
+    try {
+      s = await db.settings.insert({ ...DEFAULTS });
+    } catch {
+      s = await db.settings.findById(SETTINGS_ID); // lost a race — re-read
+    }
+  }
   // forward-fill any keys added after the row was first created
   const patch = {};
-  for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined) patch[k] = v;
-  if (Object.keys(patch).length) s = db.settings.update(SETTINGS_ID, patch);
+  for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined || s[k] === null) patch[k] = v;
+  if (Object.keys(patch).length) s = await db.settings.update(SETTINGS_ID, patch);
+
+  cache = s;
+  cacheAt = Date.now();
   return s;
 }
 
@@ -73,16 +94,18 @@ const EDITABLE = [
   'bankDeposit', 'cryptoMethods', 'marketSymbols', 'aiBot',
 ];
 
-export function updateSettings(patch) {
-  getSettings();
+export async function updateSettings(patch) {
+  await getSettings();
   const clean = {};
   for (const key of EDITABLE) if (patch[key] !== undefined) clean[key] = patch[key];
-  return db.settings.update(SETTINGS_ID, clean);
+  const row = await db.settings.update(SETTINGS_ID, clean);
+  invalidateSettingsCache();
+  return row;
 }
 
 /* ---- crypto method CRUD (admin) ---- */
-export function addCryptoMethod(input) {
-  const s = getSettings();
+export async function addCryptoMethod(input) {
+  const s = await getSettings();
   const method = {
     id: newId('cm'),
     symbol: (input.symbol || 'BTC').toUpperCase(),
@@ -96,12 +119,13 @@ export function addCryptoMethod(input) {
     rank: Number(input.rank) || s.cryptoMethods.length + 1,
     active: input.active !== false,
   };
-  db.settings.update(SETTINGS_ID, { cryptoMethods: [...s.cryptoMethods, method] });
+  await db.settings.update(SETTINGS_ID, { cryptoMethods: [...s.cryptoMethods, method] });
+  invalidateSettingsCache();
   return method;
 }
 
-export function updateCryptoMethod(id, patch) {
-  const s = getSettings();
+export async function updateCryptoMethod(id, patch) {
+  const s = await getSettings();
   const next = s.cryptoMethods.map((m) =>
     m.id === id
       ? {
@@ -117,25 +141,28 @@ export function updateCryptoMethod(id, patch) {
         }
       : m,
   );
-  db.settings.update(SETTINGS_ID, { cryptoMethods: next });
+  await db.settings.update(SETTINGS_ID, { cryptoMethods: next });
+  invalidateSettingsCache();
   return next.find((m) => m.id === id) || null;
 }
 
-export function removeCryptoMethod(id) {
-  const s = getSettings();
-  db.settings.update(SETTINGS_ID, { cryptoMethods: s.cryptoMethods.filter((m) => m.id !== id) });
+export async function removeCryptoMethod(id) {
+  const s = await getSettings();
+  await db.settings.update(SETTINGS_ID, { cryptoMethods: s.cryptoMethods.filter((m) => m.id !== id) });
+  invalidateSettingsCache();
   return { id, removed: true };
 }
 
-export function activeCryptoMethods() {
-  return [...getSettings().cryptoMethods]
+export async function activeCryptoMethods() {
+  const s = await getSettings();
+  return [...s.cryptoMethods]
     .filter((m) => m.active)
     .sort((a, b) => a.rank - b.rank || a.symbol.localeCompare(b.symbol));
 }
 
 /** What the public / signup pages need. */
-export function publicConfig() {
-  const s = getSettings();
+export async function publicConfig() {
+  const s = await getSettings();
   return {
     brandName: s.brandName,
     baseCurrency: s.baseCurrency,

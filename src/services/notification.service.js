@@ -1,4 +1,6 @@
-import { db } from '../db/store.js';
+import { and, eq } from 'drizzle-orm';
+import { db, orm } from '../db/store.js';
+import { notifications as notifTable } from '../db/schema.js';
 import { newId, nowISO } from '../utils/helpers.js';
 
 /**
@@ -7,7 +9,7 @@ import { newId, nowISO } from '../utils/helpers.js';
  */
 
 export function notify(userId, { type, title, body = '', level = 'info', meta = {} }) {
-  return db.notifications.insert({
+  const p = db.notifications.insert({
     id: newId('ntf'),
     userId,
     type,
@@ -18,39 +20,45 @@ export function notify(userId, { type, title, body = '', level = 'info', meta = 
     read: false,
     createdAt: nowISO(),
   });
+  // callers may fire-and-forget; never let a notification write crash a request
+  p.catch((err) => console.error('[notify] failed:', err?.message || err));
+  return p;
 }
 
-export function listNotifications(userId, { unreadOnly = false } = {}) {
-  let rows = db.notifications.find((n) => n.userId === userId);
-  if (unreadOnly) rows = rows.filter((n) => !n.read);
+export async function listNotifications(userId, { unreadOnly = false } = {}) {
+  let rows = await db.notifications.find(unreadOnly ? { userId, read: false } : { userId });
   return rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
 }
 
 export function unreadCount(userId) {
-  return db.notifications.count((n) => n.userId === userId && !n.read);
+  return db.notifications.count({ userId, read: false });
 }
 
-export function markRead(userId, id) {
-  const n = db.notifications.findById(id);
+export async function markRead(userId, id) {
+  const n = await db.notifications.findById(id);
   if (!n || n.userId !== userId) return null;
   return db.notifications.update(id, { read: true });
 }
 
-export function markAllRead(userId) {
-  return db.notifications.updateWhere((n) => n.userId === userId && !n.read, (n) => ({ ...n, read: true }));
+export async function markAllRead(userId) {
+  const rows = await orm.update(notifTable)
+    .set({ read: true, updatedAt: nowISO() })
+    .where(and(eq(notifTable.userId, userId), eq(notifTable.read, false)))
+    .returning({ id: notifTable.id });
+  return rows.length;
 }
 
-export function removeNotification(userId, id) {
-  const n = db.notifications.findById(id);
+export async function removeNotification(userId, id) {
+  const n = await db.notifications.findById(id);
   if (!n || n.userId !== userId) return false;
   return db.notifications.remove(id);
 }
 
 /** Admin broadcast to every active user (or a single user). */
-export function broadcast({ title, body, level = 'info', userId = null }) {
+export async function broadcast({ title, body, level = 'info', userId = null }) {
   const targets = userId
-    ? [db.users.findById(userId)].filter(Boolean)
-    : db.users.find((u) => u.role === 'user');
-  targets.forEach((u) => notify(u.id, { type: 'admin_message', title, body, level }));
+    ? [await db.users.findById(userId)].filter(Boolean)
+    : await db.users.find({ role: 'user' });
+  await Promise.all(targets.map((u) => notify(u.id, { type: 'admin_message', title, body, level })));
   return { sent: targets.length };
 }

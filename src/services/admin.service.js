@@ -10,18 +10,17 @@ import { sendEmail } from './email.service.js';
 import { getSettings } from './settings.service.js';
 import { completeBot } from './robot.service.js';
 
-export function pendingUsers() {
-  return db.users
-    .find((u) => u.status === 'pending')
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .map((u) => getUserProfile(u.id));
+export async function pendingUsers() {
+  const rows = await db.users.find({ status: 'pending' });
+  rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return Promise.all(rows.map((u) => getUserProfile(u.id)));
 }
 
-export function approveUser(id, adminId) {
-  const user = db.users.findById(id);
+export async function approveUser(id, adminId) {
+  const user = await db.users.findById(id);
   if (!user) throw notFound('User not found');
   if (user.status === 'active') throw badRequest('User is already active');
-  db.users.update(id, { status: 'active', approvedAt: nowISO(), approvedBy: adminId });
+  await db.users.update(id, { status: 'active', approvedAt: nowISO(), approvedBy: adminId });
   notify(id, {
     type: 'account',
     title: 'Account approved 🎉',
@@ -31,10 +30,10 @@ export function approveUser(id, adminId) {
   return getUserProfile(id);
 }
 
-export function rejectUser(id, adminId, reason) {
-  const user = db.users.findById(id);
+export async function rejectUser(id, adminId, reason) {
+  const user = await db.users.findById(id);
   if (!user) throw notFound('User not found');
-  db.users.update(id, { status: 'suspended', approvedBy: adminId, rejectionReason: reason || 'Not approved' });
+  await db.users.update(id, { status: 'suspended', approvedBy: adminId, rejectionReason: reason || 'Not approved' });
   notify(id, {
     type: 'account',
     title: 'Account not approved',
@@ -44,11 +43,11 @@ export function rejectUser(id, adminId, reason) {
   return getUserProfile(id);
 }
 
-export function freezeUser(id, adminId, frozen, reason) {
-  const user = db.users.findById(id);
+export async function freezeUser(id, adminId, frozen, reason) {
+  const user = await db.users.findById(id);
   if (!user) throw notFound('User not found');
   if (user.role === 'admin') throw forbidden('Cannot freeze an admin account');
-  db.users.update(id, {
+  await db.users.update(id, {
     status: frozen ? 'suspended' : 'active',
     frozenReason: frozen ? (reason || 'Account frozen by MT5 Smart Market') : '',
     frozenAt: frozen ? nowISO() : null,
@@ -56,8 +55,9 @@ export function freezeUser(id, adminId, frozen, reason) {
   });
   // stop any running AI bot when freezing — settle it so the stake + profit is returned
   if (frozen) {
-    for (const r of db.robots.find((x) => x.userId === id && x.status === 'active')) {
-      try { completeBot(r.id, 'stopped'); } catch { /* leave the row as-is if settlement fails */ }
+    const running = await db.robots.find({ userId: id, status: 'active' });
+    for (const r of running) {
+      try { await completeBot(r.id, 'stopped'); } catch { /* leave the row as-is if settlement fails */ }
     }
   }
   notify(id, {
@@ -68,7 +68,7 @@ export function freezeUser(id, adminId, frozen, reason) {
       : 'Your account has been reactivated. You can sign in and trade again.',
     level: frozen ? 'danger' : 'success',
   });
-  if (getSettings().emailAlertsEnabled) {
+  if ((await getSettings()).emailAlertsEnabled) {
     sendEmail({
       userId: id,
       subject: frozen ? 'Your MT5 Smart Market account has been frozen' : 'Your MT5 Smart Market account has been reactivated',
@@ -86,39 +86,43 @@ export function freezeUser(id, adminId, frozen, reason) {
  * submissions and the identity documents they uploaded, which are retained
  * permanently for the admin (compliance / audit). Admins / self cannot be deleted.
  */
-export function deleteUser(id, adminId) {
-  const user = db.users.findById(id);
+export async function deleteUser(id, adminId) {
+  const user = await db.users.findById(id);
   if (!user) throw notFound('User not found');
   if (user.role === 'admin') throw forbidden('Admin accounts cannot be deleted here');
   if (id === adminId) throw forbidden('You cannot delete your own account');
 
   // file ids referenced by KYC submissions are kept; everything else is unlinked
-  const keepFileIds = new Set(db.kyc.find((k) => k.userId === id).flatMap((k) => k.documentFileIds || []));
-  db.files.find((f) => f.userId === id && !keepFileIds.has(f.id)).forEach((f) => {
+  const kycRows = await db.kyc.find({ userId: id });
+  const keepFileIds = new Set(kycRows.flatMap((k) => k.documentFileIds || []));
+  const userFiles = (await db.files.find({ userId: id })).filter((f) => !keepFileIds.has(f.id));
+  userFiles.forEach((f) => {
     try { fs.unlinkSync(path.join(config.paths.uploads, f.storedName)); } catch { /* ignore */ }
   });
 
-  const wipe = (col, pred) => {
-    col.all().filter(pred).forEach((row) => col.remove(row.id));
+  const wipeByUser = async (col) => {
+    const rows = await col.find({ userId: id });
+    for (const row of rows) await col.remove(row.id);
   };
-  wipe(db.transactions, (r) => r.userId === id);
-  wipe(db.investments, (r) => r.userId === id);
-  wipe(db.trades, (r) => r.userId === id);
-  wipe(db.robots, (r) => r.userId === id);
-  wipe(db.notifications, (r) => r.userId === id);
-  wipe(db.emails, (r) => r.userId === id);
-  wipe(db.wallets, (r) => r.userId === id);
-  wipe(db.files, (r) => r.userId === id && !keepFileIds.has(r.id));
-  wipe(db.loginEvents, (r) => r.userId === id);
-  wipe(db.referrals, (r) => r.referrerId === id || r.refereeId === id);
+  await wipeByUser(db.transactions);
+  await wipeByUser(db.investments);
+  await wipeByUser(db.trades);
+  await wipeByUser(db.robots);
+  await wipeByUser(db.notifications);
+  await wipeByUser(db.emails);
+  await wipeByUser(db.wallets);
+  await wipeByUser(db.loginEvents);
+  for (const f of userFiles) await db.files.remove(f.id);
+  const refLinks = (await db.referrals.all()).filter((r) => r.referrerId === id || r.refereeId === id);
+  for (const r of refLinks) await db.referrals.remove(r.id);
   // db.kyc rows and their document files are deliberately kept
-  db.users.remove(id);
+  await db.users.remove(id);
   return { id, deleted: true, email: user.email, kycRetained: keepFileIds.size > 0 };
 }
 
 /** Admin edits a single transaction (amount / status / notes / method / address). */
-export function editTransaction(txId, patch) {
-  const tx = db.transactions.findById(txId);
+export async function editTransaction(txId, patch) {
+  const tx = await db.transactions.findById(txId);
   if (!tx) throw notFound('Transaction not found');
   const clean = {};
   for (const k of ['note', 'method', 'reference', 'status']) if (patch[k] !== undefined) clean[k] = patch[k];
@@ -128,6 +132,5 @@ export function editTransaction(txId, patch) {
     clean.amount = Math.round(amt * 100) / 100;
   }
   if (patch.meta && typeof patch.meta === 'object') clean.meta = { ...tx.meta, ...patch.meta };
-  const updated = db.transactions.update(txId, clean);
-  return updated;
+  return db.transactions.update(txId, clean);
 }

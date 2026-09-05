@@ -12,8 +12,8 @@ const HOUR = 3600000;
 
 /* ================= config ================= */
 
-export function getBotConfig() {
-  const a = getSettings().aiBot || {};
+export async function getBotConfig() {
+  const a = (await getSettings()).aiBot || {};
   return {
     enabled: a.enabled !== false,
     minStake: Number(a.minStake) || 100,
@@ -21,14 +21,14 @@ export function getBotConfig() {
     winRate: Number(a.winRate) || 0.72,
     durationDays: (a.durationDays && a.durationDays.length ? a.durationDays : [1, 3, 7, 14, 30]).map(Number),
     profitTargets: (a.profitTargets && a.profitTargets.length ? a.profitTargets : [10, 20, 35, 50, 100]).map(Number),
-    symbols: a.symbols && a.symbols.length ? a.symbols : getQuotes().slice(0, 5).map((q) => q.symbol),
+    symbols: a.symbols && a.symbols.length ? a.symbols : (await getQuotes()).slice(0, 5).map((q) => q.symbol),
   };
 }
 
 /* ================= reads ================= */
 
-function withUser(r) {
-  const u = db.users.findById(r.userId);
+async function withUser(r) {
+  const u = await db.users.findById(r.userId);
   return decorate({ ...r, user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email } : null });
 }
 
@@ -47,40 +47,44 @@ export function decorate(r) {
   };
 }
 
-export function listRobots(filter = {}) {
-  let rows = db.robots.all();
-  if (filter.userId) rows = rows.filter((r) => r.userId === filter.userId);
-  if (filter.status) rows = rows.filter((r) => r.status === filter.status);
-  return rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map(withUser);
+export async function listRobots(filter = {}) {
+  const where = {};
+  if (filter.userId) where.userId = filter.userId;
+  if (filter.status) where.status = filter.status;
+  const rows = await db.robots.find(Object.keys(where).length ? where : undefined);
+  rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return Promise.all(rows.map(withUser));
 }
 
-export function getRobotForUser(userId) {
-  const r = db.robots.findOne((x) => x.userId === userId && x.status === 'active');
+export async function getRobotForUser(userId) {
+  const r = await db.robots.findOne({ userId, status: 'active' });
   return r ? decorate(r) : null;
 }
 
-export function robotHistory(userId) {
-  return db.robots
-    .find((r) => r.userId === userId && r.status !== 'active')
+export async function robotHistory(userId) {
+  const rows = await db.robots.find({ userId });
+  return rows
+    .filter((r) => r.status !== 'active')
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
     .map(decorate);
 }
 
-export function robotTrades(robotId) {
-  return db.trades
-    .find((t) => t.meta?.robotId === robotId || (t.source === 'robot' && t.meta?.botId === robotId))
+export async function robotTrades(robotId) {
+  const rows = await db.trades.find({ source: 'robot' });
+  return rows
+    .filter((t) => t.meta?.robotId === robotId || t.meta?.botId === robotId)
     .sort((a, b) => (a.closedAt < b.closedAt ? 1 : -1));
 }
 
 /* ================= lifecycle ================= */
 
-export function startBot(userId, input, actor = 'user') {
-  const cfg = getBotConfig();
+export async function startBot(userId, input, actor = 'user') {
+  const cfg = await getBotConfig();
   if (!cfg.enabled) throw badRequest('The AI trading bot is not available right now.');
-  const user = db.users.findById(userId);
+  const user = await db.users.findById(userId);
   if (!user) throw notFound('User not found');
   if (user.status === 'suspended') throw forbidden('This account is frozen.');
-  if (getRobotForUser(userId)) throw badRequest('You already have an AI bot running — stop it before starting a new one.');
+  if (await getRobotForUser(userId)) throw badRequest('You already have an AI bot running — stop it before starting a new one.');
 
   const durationDays = Number(input.durationDays);
   const targetPct = Number(input.profitTargetPercent);
@@ -92,7 +96,7 @@ export function startBot(userId, input, actor = 'user') {
   if (stake < cfg.minStake || stake > cfg.maxStake) {
     throw badRequest(`Stake must be between ${cfg.minStake} and ${cfg.maxStake}`);
   }
-  if (stake > user.balance) throw badRequest('Stake exceeds your available balance. Make a deposit first.');
+  if (stake > Number(user.balance)) throw badRequest('Stake exceeds your available balance. Make a deposit first.');
 
   const id = newId('bot');
   const start = new Date();
@@ -102,14 +106,14 @@ export function startBot(userId, input, actor = 'user') {
   const intervalMinutes = Math.max(5, Math.round((durationDays * 24 * 60) / 120));
 
   // lock the stake out of the spendable balance
-  applyBalanceChange(userId, -stake, {
+  await applyBalanceChange(userId, -stake, {
     type: 'investment',
     status: 'completed',
     note: `AI bot stake — ${durationDays}d / ${targetPct}% target`,
     meta: { kind: 'bot_stake', botId: id },
   });
 
-  const robot = db.robots.insert({
+  const robot = await db.robots.insert({
     id,
     userId,
     name: `MT5 AI Bot · ${durationDays}-day · ${targetPct}%`,
@@ -144,26 +148,26 @@ export function startBot(userId, input, actor = 'user') {
   return decorate(robot);
 }
 
-function emailUser(userId, subject, body, category) {
-  if (getSettings().emailAlertsEnabled) sendEmail({ userId, subject, body, category }).catch(() => {});
+async function emailUser(userId, subject, body, category) {
+  if ((await getSettings()).emailAlertsEnabled) sendEmail({ userId, subject, body, category }).catch(() => {});
 }
 
-export function completeBot(id, reason = 'duration') {
-  const robot = db.robots.findById(id);
+export async function completeBot(id, reason = 'duration') {
+  const robot = await db.robots.findById(id);
   if (!robot) throw notFound('Bot not found');
   if (robot.status !== 'active') return decorate(robot);
 
   const profit = robot.stats.netPnl;
   const payout = money(Math.max(0, robot.stake + profit));
 
-  applyBalanceChange(robot.userId, payout, {
+  await applyBalanceChange(robot.userId, payout, {
     type: 'investment',
     status: 'completed',
     note: `AI bot ${reason === 'stopped' ? 'stopped early' : reason === 'target' ? 'hit its target' : 'completed'} — stake + ${profit >= 0 ? 'profit' : 'result'} returned`,
     meta: { kind: 'bot_return', botId: id, profit, reason },
   });
 
-  const updated = db.robots.update(id, {
+  const updated = await db.robots.update(id, {
     status: 'completed',
     completedAt: nowISO(),
     completionReason: reason,
@@ -183,28 +187,28 @@ export function completeBot(id, reason = 'duration') {
   return decorate(updated);
 }
 
-export function stopRobot(id, actor = 'admin') {
-  const robot = db.robots.findById(id);
+export async function stopRobot(id, actor = 'admin') {
+  const robot = await db.robots.findById(id);
   if (!robot) throw notFound('Bot not found');
   if (robot.status !== 'active') throw badRequest('This bot is not running');
   return completeBot(id, actor === 'system' ? 'duration' : 'stopped');
 }
 
 /** allow a user to stop only their own active bot */
-export function stopBotForUser(userId) {
-  const robot = db.robots.findOne((r) => r.userId === userId && r.status === 'active');
+export async function stopBotForUser(userId) {
+  const robot = await db.robots.findOne({ userId, status: 'active' });
   if (!robot) throw badRequest('You have no active AI bot');
   return stopRobot(robot.id, 'user');
 }
 
 /* ================= trading engine ================= */
 
-export function runRobotOnce(robot) {
-  const user = db.users.findById(robot.userId);
+export async function runRobotOnce(robot) {
+  const user = await db.users.findById(robot.userId);
   if (!user || user.status === 'suspended') return null;
 
   const symbol = robot.symbols[Math.floor(Math.random() * robot.symbols.length)] || 'EURUSD';
-  const price = priceOf(symbol) || 1;
+  const price = (await priceOf(symbol)) || 1;
   const side = Math.random() > 0.5 ? 'buy' : 'sell';
 
   // size each trade so ~120 winning-biased trades reach the target
@@ -222,7 +226,7 @@ export function runRobotOnce(robot) {
   // NOT written to the ledger per trade, to avoid double-counting the profit.
 
   const lots = Math.max(0.01, money((robot.stake / (price * CONTRACT_SIZE)) * 3) || 0.1);
-  db.trades.insert({
+  await db.trades.insert({
     id: newId('trd'),
     userId: robot.userId,
     symbol,
@@ -248,7 +252,7 @@ export function runRobotOnce(robot) {
     losses: robot.stats.losses + (pnl < 0 ? 1 : 0),
     netPnl: money(robot.stats.netPnl + pnl),
   };
-  db.robots.update(robot.id, { lastRunAt: nowISO(), stats });
+  await db.robots.update(robot.id, { lastRunAt: nowISO(), stats });
 
   notify(robot.userId, {
     type: 'robot',
@@ -265,25 +269,25 @@ export function runRobotOnce(robot) {
   }
 
   // completion checks
-  if (stats.netPnl >= robot.targetProfit) return completeBot(robot.id, 'target') && { robotId: robot.id, symbol, pnl, completed: 'target' };
-  if (stats.netPnl <= -robot.stake) return completeBot(robot.id, 'stopped') && { robotId: robot.id, symbol, pnl, completed: 'drawdown' };
+  if (stats.netPnl >= robot.targetProfit) { await completeBot(robot.id, 'target'); return { robotId: robot.id, symbol, pnl, completed: 'target' }; }
+  if (stats.netPnl <= -robot.stake) { await completeBot(robot.id, 'stopped'); return { robotId: robot.id, symbol, pnl, completed: 'drawdown' }; }
   return { robotId: robot.id, symbol, pnl };
 }
 
 /** Scheduler entry point. */
-export function runDueRobots(reference = new Date()) {
+export async function runDueRobots(reference = new Date()) {
   const now = reference.getTime();
-  const active = db.robots.find((r) => r.status === 'active');
+  const active = await db.robots.find({ status: 'active' });
   const result = { checked: active.length, ran: 0, completed: 0, netPnl: 0 };
   for (const robot of active) {
     if (new Date(robot.endsAt).getTime() <= now) {
-      completeBot(robot.id, 'duration');
+      await completeBot(robot.id, 'duration');
       result.completed += 1;
       continue;
     }
     const due = !robot.lastRunAt || now - new Date(robot.lastRunAt).getTime() >= robot.intervalMinutes * 60000;
     if (!due) continue;
-    const r = runRobotOnce(robot);
+    const r = await runRobotOnce(robot);
     if (r) { result.ran += 1; result.netPnl = money(result.netPnl + (r.pnl || 0)); if (r.completed) result.completed += 1; }
   }
   return result;

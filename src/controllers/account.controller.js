@@ -29,8 +29,8 @@ import {
   listWallets, addWallet, removeWallet, walletNetworks,
 } from '../services/wallet-link.service.js';
 
-function walletContext() {
-  const s = getSettings();
+async function walletContext() {
+  const s = await getSettings();
   return {
     baseCurrency: s.baseCurrency,
     minDeposit: s.minDeposit,
@@ -38,17 +38,17 @@ function walletContext() {
     maxWithdrawal: s.maxWithdrawal || 0,
     withdrawalFeePercent: s.withdrawalFeePercent,
     requireKycForWithdrawal: s.requireKycForWithdrawal,
-    cryptoMethods: activeCryptoMethods(),
+    cryptoMethods: await activeCryptoMethods(),
     bankDeposit: s.bankDeposit,
   };
 }
 
-export const config = asyncHandler(async (_req, res) => ok(res, publicConfig()));
+export const config = asyncHandler(async (_req, res) => ok(res, await publicConfig()));
 
-export const testimonials = asyncHandler(async (_req, res) => ok(res, listTestimonials()));
+export const testimonials = asyncHandler(async (_req, res) => ok(res, await listTestimonials()));
 
 export const rates = asyncHandler(async (_req, res) => {
-  const plans = listPlans();
+  const plans = await listPlans();
   const daily = plans.map((p) => (p.roiPercent * 24) / p.periodHours);
   const bestDaily = daily.length ? Math.max(...daily) : 0;
   ok(res, {
@@ -69,150 +69,176 @@ export const rates = asyncHandler(async (_req, res) => {
 
 export const dashboard = asyncHandler(async (req, res) => {
   const uid = req.user.id;
+  const summary = await getUserBalanceSummary(uid);
+  const [
+    profile, investments, recentTransactions, openTrades, referrals,
+    unreadNotifications, notifs, wallet, kyc, robot, popups,
+  ] = await Promise.all([
+    getUserProfile(uid, summary),
+    listInvestments({ userId: uid, status: 'active' }),
+    listTransactions({ userId: uid }),
+    listTrades({ userId: uid, status: 'open' }),
+    getReferralOverview(uid),
+    notifications.unreadCount(uid),
+    notifications.listNotifications(uid),
+    walletContext(),
+    getMyKyc(uid),
+    getRobotForUser(uid),
+    pendingPopupsForUser(uid),
+  ]);
   ok(res, {
-    profile: getUserProfile(uid),
-    summary: getUserBalanceSummary(uid),
-    investments: listInvestments({ userId: uid, status: 'active' }),
-    recentTransactions: listTransactions({ userId: uid }).slice(0, 8),
-    openTrades: listTrades({ userId: uid, status: 'open' }),
-    referrals: getReferralOverview(uid),
-    unreadNotifications: notifications.unreadCount(uid),
-    notifications: notifications.listNotifications(uid).slice(0, 6),
-    wallet: walletContext(),
-    kyc: getMyKyc(uid),
-    robot: getRobotForUser(uid),
-    popups: pendingPopupsForUser(uid),
+    profile,
+    summary,
+    investments,
+    recentTransactions: recentTransactions.slice(0, 8),
+    openTrades,
+    referrals,
+    unreadNotifications,
+    notifications: notifs.slice(0, 6),
+    wallet,
+    kyc,
+    robot,
+    popups,
   });
 });
 
 export const listMyPopups = asyncHandler(async (req, res) =>
-  ok(res, pendingPopupsForUser(req.user.id)),
+  ok(res, await pendingPopupsForUser(req.user.id)),
 );
 export const ackMyPopup = asyncHandler(async (req, res) =>
-  ok(res, acknowledgePopup(req.user.id, req.params.id)),
+  ok(res, await acknowledgePopup(req.user.id, req.params.id)),
 );
 
-export const summary = asyncHandler(async (req, res) => ok(res, getUserBalanceSummary(req.user.id)));
-export const portfolio = asyncHandler(async (req, res) => ok(res, getPortfolio(req.user.id)));
-export const robot = asyncHandler(async (req, res) => ok(res, getRobotForUser(req.user.id)));
+export const summary = asyncHandler(async (req, res) => ok(res, await getUserBalanceSummary(req.user.id)));
+export const portfolio = asyncHandler(async (req, res) => ok(res, await getPortfolio(req.user.id)));
+export const robot = asyncHandler(async (req, res) => ok(res, await getRobotForUser(req.user.id)));
 export const aiBot = asyncHandler(async (req, res) => {
-  const cfg = getBotConfig();
-  const active = getRobotForUser(req.user.id);
+  const [cfg, active, balSummary, history] = await Promise.all([
+    getBotConfig(),
+    getRobotForUser(req.user.id),
+    getUserBalanceSummary(req.user.id),
+    robotHistory(req.user.id),
+  ]);
   ok(res, {
     config: {
       enabled: cfg.enabled, minStake: cfg.minStake, maxStake: cfg.maxStake,
       durationDays: cfg.durationDays, profitTargets: cfg.profitTargets,
     },
-    balance: getUserBalanceSummary(req.user.id).balance,
+    balance: balSummary.balance,
     active,
-    trades: active ? robotTrades(active.id).slice(0, 30) : [],
-    history: robotHistory(req.user.id),
+    trades: active ? (await robotTrades(active.id)).slice(0, 30) : [],
+    history,
   });
 });
 export const startAiBot = asyncHandler(async (req, res) =>
-  ok(res, startBot(req.user.id, req.body, 'user'), 201),
+  ok(res, await startBot(req.user.id, req.body, 'user'), 201),
 );
-export const stopAiBot = asyncHandler(async (req, res) => ok(res, stopBotForUser(req.user.id)));
+export const stopAiBot = asyncHandler(async (req, res) => ok(res, await stopBotForUser(req.user.id)));
 export const emails = asyncHandler(async (req, res) =>
-  ok(res, listEmails({ userId: req.user.id, limit: 100 })),
+  ok(res, await listEmails({ userId: req.user.id, limit: 100 })),
 );
 
 /* ---- transactions ---- */
 export const transactions = asyncHandler(async (req, res) => {
-  const rows = listTransactions({ userId: req.user.id, type: req.query.type, status: req.query.status });
+  const rows = await listTransactions({ userId: req.user.id, type: req.query.type, status: req.query.status });
   ok(res, paginate(rows, req.query));
 });
 export const transactionDetail = asyncHandler(async (req, res) =>
-  ok(res, getTransaction(req.params.id, req.user)),
+  ok(res, await getTransaction(req.params.id, req.user)),
 );
 
 /* ---- notifications ---- */
-export const listNotifications = asyncHandler(async (req, res) =>
-  ok(res, {
-    unread: notifications.unreadCount(req.user.id),
-    items: notifications.listNotifications(req.user.id, { unreadOnly: req.query.unread === '1' }),
-  }),
-);
+export const listNotifications = asyncHandler(async (req, res) => {
+  const [unread, items] = await Promise.all([
+    notifications.unreadCount(req.user.id),
+    notifications.listNotifications(req.user.id, { unreadOnly: req.query.unread === '1' }),
+  ]);
+  ok(res, { unread, items });
+});
 export const markNotificationRead = asyncHandler(async (req, res) =>
-  ok(res, notifications.markRead(req.user.id, req.params.id)),
+  ok(res, await notifications.markRead(req.user.id, req.params.id)),
 );
 export const markAllNotificationsRead = asyncHandler(async (req, res) =>
-  ok(res, { updated: notifications.markAllRead(req.user.id) }),
+  ok(res, { updated: await notifications.markAllRead(req.user.id) }),
 );
 export const deleteNotification = asyncHandler(async (req, res) =>
-  ok(res, { removed: notifications.removeNotification(req.user.id, req.params.id) }),
+  ok(res, { removed: await notifications.removeNotification(req.user.id, req.params.id) }),
 );
 
 /* ---- plans / investments ---- */
-export const plans = asyncHandler(async (_req, res) => ok(res, listPlans().map(publicPlan)));
+export const plans = asyncHandler(async (_req, res) => ok(res, (await listPlans()).map(publicPlan)));
 export const investments = asyncHandler(async (req, res) =>
-  ok(res, listInvestments({ userId: req.user.id, status: req.query.status })),
+  ok(res, await listInvestments({ userId: req.user.id, status: req.query.status })),
 );
 export const invest = asyncHandler(async (req, res) =>
   ok(res, await createInvestment(req.user.id, req.body), 201),
 );
 export const stopInvestment = asyncHandler(async (req, res) =>
-  ok(res, cancelInvestment(req.user.id, req.params.id)),
+  ok(res, await cancelInvestment(req.user.id, req.params.id)),
 );
 
 /* ---- deposits ---- */
-export const walletInfo = asyncHandler(async (req, res) =>
-  ok(res, { ...walletContext(), wallets: listWallets(req.user.id), kyc: getMyKyc(req.user.id) }),
-);
+export const walletInfo = asyncHandler(async (req, res) => {
+  const [ctx, wallets, kyc] = await Promise.all([
+    walletContext(), listWallets(req.user.id), getMyKyc(req.user.id),
+  ]);
+  ok(res, { ...ctx, wallets, kyc });
+});
 export const depositCrypto = asyncHandler(async (req, res) =>
-  ok(res, submitCryptoDeposit(req.user.id, { ...req.body, files: req.files }), 201),
+  ok(res, await submitCryptoDeposit(req.user.id, { ...req.body, files: req.files }), 201),
 );
 export const depositBank = asyncHandler(async (req, res) =>
-  ok(res, submitBankDeposit(req.user.id, { ...req.body, files: req.files }), 201),
+  ok(res, await submitBankDeposit(req.user.id, { ...req.body, files: req.files }), 201),
 );
 export const addDepositProof = asyncHandler(async (req, res) =>
-  ok(res, attachDepositProof(req.user.id, req.params.id, req.files)),
+  ok(res, await attachDepositProof(req.user.id, req.params.id, req.files)),
 );
 export const cancelOwnDeposit = asyncHandler(async (req, res) =>
-  ok(res, cancelDeposit(req.params.id, req.user.id)),
+  ok(res, await cancelDeposit(req.params.id, req.user.id)),
 );
 
 /* ---- withdrawals ---- */
 export const withdraw = asyncHandler(async (req, res) =>
-  ok(res, requestWithdrawal(req.user.id, req.body), 201),
+  ok(res, await requestWithdrawal(req.user.id, req.body), 201),
 );
 export const cancelOwnWithdrawal = asyncHandler(async (req, res) =>
-  ok(res, cancelWithdrawal(req.params.id, req.user.id)),
+  ok(res, await cancelWithdrawal(req.params.id, req.user.id)),
 );
 
 /* ---- market / trades ---- */
-export const quotes = asyncHandler(async (_req, res) => ok(res, getQuotes()));
-export const trades = asyncHandler(async (req, res) =>
+export const quotes = asyncHandler(async (_req, res) => ok(res, await getQuotes()));
+export const trades = asyncHandler(async (req, res) => {
   // AI-bot trades are shown on the AI Trading Bot page, not the manual desk
-  ok(res, listTrades({ userId: req.user.id, status: req.query.status }).filter((t) => t.source !== 'robot')),
-);
-export const trade = asyncHandler(async (req, res) => ok(res, openTrade(req.user.id, req.body), 201));
+  const rows = await listTrades({ userId: req.user.id, status: req.query.status });
+  ok(res, rows.filter((t) => t.source !== 'robot'));
+});
+export const trade = asyncHandler(async (req, res) => ok(res, await openTrade(req.user.id, req.body), 201));
 export const closePosition = asyncHandler(async (req, res) =>
-  ok(res, closeTrade(req.user.id, req.params.id)),
+  ok(res, await closeTrade(req.user.id, req.params.id)),
 );
 
 /* ---- referrals ---- */
-export const referrals = asyncHandler(async (req, res) => ok(res, getReferralOverview(req.user.id)));
+export const referrals = asyncHandler(async (req, res) => ok(res, await getReferralOverview(req.user.id)));
 
 /* ---- profile ---- */
-export const profile = asyncHandler(async (req, res) => ok(res, getUserProfile(req.user.id)));
+export const profile = asyncHandler(async (req, res) => ok(res, await getUserProfile(req.user.id)));
 export const updateProfile = asyncHandler(async (req, res) =>
-  ok(res, updateOwnProfile(req.user.id, req.body)),
+  ok(res, await updateOwnProfile(req.user.id, req.body)),
 );
 
 /* ---- kyc ---- */
-export const kyc = asyncHandler(async (req, res) => ok(res, getMyKyc(req.user.id)));
+export const kyc = asyncHandler(async (req, res) => ok(res, await getMyKyc(req.user.id)));
 export const submitKycDocs = asyncHandler(async (req, res) =>
-  ok(res, submitKyc(req.user.id, { ...req.body, files: req.files }), 201),
+  ok(res, await submitKyc(req.user.id, { ...req.body, files: req.files }), 201),
 );
 
 /* ---- linked wallets ---- */
 export const wallets = asyncHandler(async (req, res) =>
-  ok(res, { networks: walletNetworks(), items: listWallets(req.user.id) }),
+  ok(res, { networks: walletNetworks(), items: await listWallets(req.user.id) }),
 );
 export const addLinkedWallet = asyncHandler(async (req, res) =>
-  ok(res, addWallet(req.user.id, req.body), 201),
+  ok(res, await addWallet(req.user.id, req.body), 201),
 );
 export const removeLinkedWallet = asyncHandler(async (req, res) =>
-  ok(res, removeWallet(req.user.id, req.params.id)),
+  ok(res, await removeWallet(req.user.id, req.params.id)),
 );

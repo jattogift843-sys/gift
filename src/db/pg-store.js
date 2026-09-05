@@ -1,17 +1,18 @@
-import { asc, eq, sql as raw } from 'drizzle-orm';
+import { and, asc, eq, sql as raw } from 'drizzle-orm';
 import { orm } from './client.js';
 import { tables } from './schema.js';
 
 /**
  * Postgres-backed document store. Same method names as the legacy JSON
- * `Collection` (`all`, `find`, `findById`, `insert`, `update`, `updateWhere`,
- * `remove`, `count`) so the service layer changes are limited to adding
- * `await`.
+ * `Collection` (`all`, `find`, `findOne`, `findById`, `insert`, `update`,
+ * `updateWhere`, `remove`, `count`) so service-layer changes are limited to
+ * adding `await`.
  *
- * `find` / `findOne` / `count(predicate)` / `updateWhere` still take a JS
- * predicate function — they load the collection and filter in memory. That is
- * fine at this app's data volume; hot paths get real WHERE clauses in a later
- * pass.
+ * `find` / `findOne` / `count` accept EITHER:
+ *   - a plain object of column→value equality  → compiled to a SQL WHERE
+ *     (fast: one indexed round-trip)
+ *   - a predicate function                     → loads the collection and
+ *     filters in memory (slow, kept for the long tail of complex filters)
  */
 
 const nowISO = () => new Date().toISOString();
@@ -22,18 +23,43 @@ class Collection {
     this.table = tables[name];
   }
 
+  #whereFromObject(obj) {
+    const clauses = Object.entries(obj)
+      .filter(([col]) => this.table[col] !== undefined)
+      .map(([col, val]) => eq(this.table[col], val));
+    return clauses.length ? and(...clauses) : undefined;
+  }
+
+  #baseQuery(where) {
+    const q = orm.select().from(this.table);
+    return (where ? q.where(where) : q).orderBy(asc(this.table.seq));
+  }
+
   async all() {
-    return orm.select().from(this.table).orderBy(asc(this.table.seq));
+    return this.#baseQuery();
   }
 
-  async find(predicate) {
-    const rows = await this.all();
-    return predicate ? rows.filter(predicate) : rows;
+  async find(filter) {
+    if (typeof filter === 'function') {
+      return (await this.all()).filter(filter);
+    }
+    if (filter && typeof filter === 'object') {
+      return this.#baseQuery(this.#whereFromObject(filter));
+    }
+    return this.all();
   }
 
-  async findOne(predicate) {
-    const rows = await this.all();
-    return rows.find(predicate) ?? null;
+  async findOne(filter) {
+    if (typeof filter === 'function') {
+      return (await this.all()).find(filter) ?? null;
+    }
+    if (filter && typeof filter === 'object') {
+      const rows = await orm.select().from(this.table)
+        .where(this.#whereFromObject(filter))
+        .limit(1);
+      return rows[0] ?? null;
+    }
+    return null;
   }
 
   async findById(id) {
@@ -78,12 +104,16 @@ class Collection {
     return res.length > 0;
   }
 
-  async count(predicate) {
-    if (!predicate) {
-      const [row] = await orm.select({ n: raw`count(*)::int` }).from(this.table);
-      return row?.n ?? 0;
+  async count(filter) {
+    if (typeof filter === 'function') {
+      return (await this.find(filter)).length;
     }
-    return (await this.find(predicate)).length;
+    const where = filter && typeof filter === 'object'
+      ? this.#whereFromObject(filter)
+      : undefined;
+    const q = orm.select({ n: raw`count(*)::int` }).from(this.table);
+    const [row] = await (where ? q.where(where) : q);
+    return row?.n ?? 0;
   }
 }
 

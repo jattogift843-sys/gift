@@ -9,18 +9,23 @@ function extractToken(req) {
   return null;
 }
 
-export function authenticate(req, _res, next) {
+export async function authenticate(req, _res, next) {
   const token = extractToken(req);
   if (!token) return next(unauthorized());
+  let payload;
   try {
-    const payload = verifyToken(token);
-    const user = db.users.findById(payload.sub);
+    payload = verifyToken(token);
+  } catch {
+    return next(unauthorized('Session expired, please sign in again'));
+  }
+  try {
+    const user = await db.users.findById(payload.sub);
     if (!user) return next(unauthorized('Account no longer exists'));
     if (user.status === 'suspended') return next(forbidden('Account suspended'));
     req.user = user;
     return next();
-  } catch {
-    return next(unauthorized('Session expired, please sign in again'));
+  } catch (err) {
+    return next(err);
   }
 }
 

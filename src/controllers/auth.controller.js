@@ -32,7 +32,8 @@ export const logout = asyncHandler(async (_req, res) => {
 });
 
 export const me = asyncHandler(async (req, res) => {
-  ok(res, { user: getUserProfile(req.user.id) || toPublicUser(req.user) });
+  const user = (await getUserProfile(req.user.id)) || toPublicUser(req.user);
+  ok(res, { user });
 });
 
 export const changePassword = asyncHandler(async (req, res) => {
@@ -56,11 +57,11 @@ export const setTwoFactor = asyncHandler(async (req, res) => {
 });
 
 export const loginHistory = asyncHandler(async (req, res) => {
-  ok(res, authService.loginHistory(req.user.id));
+  ok(res, await authService.loginHistory(req.user.id));
 });
 
 export const forgotStart = asyncHandler(async (req, res) => {
-  ok(res, authService.startPasswordReset(req.body.email));
+  ok(res, await authService.startPasswordReset(req.body.email));
 });
 
 export const forgotComplete = asyncHandler(async (req, res) => {

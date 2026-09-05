@@ -32,7 +32,7 @@ api.get('/rates', acc.rates);
 
 /* ---------------- files (owner or admin) ---------------- */
 api.get('/files/:id', authenticate, asyncHandler(async (req, res) => {
-  const { rec, abs } = getFileForDownload(req.params.id, req.user);
+  const { rec, abs } = await getFileForDownload(req.params.id, req.user);
   res.setHeader('Content-Type', rec.mimetype);
   res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(rec.originalName || 'file')}"`);
   res.sendFile(abs);

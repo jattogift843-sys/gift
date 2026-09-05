@@ -13,9 +13,9 @@ export function startScheduler() {
   const accrualMs = Math.max(1, config.accrualIntervalMinutes) * 60 * 1000;
   const robotMs = Math.max(1, config.robotTickMinutes) * 60 * 1000;
 
-  const runAccrual = () => {
+  const runAccrual = async () => {
     try {
-      const r = accrueDueInvestments();
+      const r = await accrueDueInvestments();
       if (r.payouts || r.completed) {
         console.log(`[scheduler] accrual: ${r.payouts} payout(s) totalling ${r.paidAmount}, ${r.completed} completed`);
       }
@@ -24,9 +24,9 @@ export function startScheduler() {
     }
   };
 
-  const runRobots = () => {
+  const runRobots = async () => {
     try {
-      const r = runDueRobots();
+      const r = await runDueRobots();
       if (r.ran) console.log(`[scheduler] robots: ${r.ran} trade(s), net ${r.netPnl}`);
     } catch (err) {
       console.error('[scheduler] robots failed:', err.message);

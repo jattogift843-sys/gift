@@ -30,23 +30,25 @@ export const upload = multer({
 
 /** Persist multer file objects as file records owned by a user, tagged by purpose. */
 export function recordFiles(files = [], { userId, purpose, meta = {} }) {
-  return files.map((f) =>
-    db.files.insert({
-      id: newId('rec'),
-      userId,
-      purpose, // 'deposit_proof' | 'kyc_document' | 'avatar'
-      storedName: f.filename,
-      originalName: f.originalname,
-      mimetype: f.mimetype,
-      size: f.size,
-      meta,
-      createdAt: nowISO(),
-    }),
+  return Promise.all(
+    files.map((f) =>
+      db.files.insert({
+        id: newId('rec'),
+        userId,
+        purpose, // 'deposit_proof' | 'kyc_document' | 'avatar'
+        storedName: f.filename,
+        originalName: f.originalname,
+        mimetype: f.mimetype,
+        size: f.size,
+        meta,
+        createdAt: nowISO(),
+      }),
+    ),
   );
 }
 
-export function getFileForDownload(recId, requester) {
-  const rec = db.files.findById(recId);
+export async function getFileForDownload(recId, requester) {
+  const rec = await db.files.findById(recId);
   if (!rec) throw notFound('File not found');
   if (requester.role !== 'admin' && rec.userId !== requester.id) throw forbidden();
   const abs = path.join(UP_DIR, rec.storedName);
@@ -66,8 +68,9 @@ export function publicFileRef(rec) {
   };
 }
 
-export function filesByIds(ids = []) {
-  return ids.map((id) => db.files.findById(id)).filter(Boolean).map(publicFileRef);
+export async function filesByIds(ids = []) {
+  const recs = await Promise.all(ids.map((id) => db.files.findById(id)));
+  return recs.filter(Boolean).map(publicFileRef);
 }
 
 export function assertUploadOk(files) {

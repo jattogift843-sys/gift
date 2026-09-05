@@ -9,10 +9,23 @@ complete admin console.
 
 ```bash
 npm install
+```
+
+Set `DATABASE_URL` and `DIRECT_URL` in `.env` (Supabase Postgres — see `.env.example`),
+then create the schema and seed:
+
+```bash
+npm run db:migrate
+npm run seed
 npm start
 ```
 
 Open **http://localhost:4000**.
+
+> **Database:** the app runs on **Supabase Postgres** via Drizzle ORM. `DATABASE_URL`
+> is the Supabase *transaction pooler* connection (port 6543); `DIRECT_URL` is the
+> *session pooler* (port 5432), used only for migrations. Edit the schema in
+> `src/db/schema.js`, then `npm run db:generate && npm run db:migrate`.
 
 | Portal | URL | Login |
 | --- | --- | --- |
@@ -25,8 +38,8 @@ delete the seeded member from the admin console once you have your own accounts.
 
 The only seeded records are the admin account, the platform settings, the four
 investment-plan templates and the starter testimonials (all fully editable by the
-admin). There are no sample users or transactions. Delete `src/db/data/` and
-restart, or run `npm run seed`, to rebuild the seed records.
+admin). There are no sample users or transactions. Run `npm run seed` to
+(re)create the seed records — it is idempotent.
 
 ## Public site
 
@@ -161,11 +174,14 @@ accrual on demand.
 src/
   data/reference.js     countries, currencies, account types, crypto rails (reference data)
   config/               env + paths
-  db/store.js            JSON document store, atomic writes  (src/db/data/*.json — git-ignored)
+  db/schema.js           Drizzle schema (16 tables — Supabase Postgres)
+  db/client.js           postgres.js pool + Drizzle instance (from DATABASE_URL)
+  db/store.js            Collection API over Drizzle — all(), find(), insert(), update(), …
+  db/migrations/         generated SQL migrations (drizzle-kit)
   db/uploads/            uploaded proof / KYC files          (git-ignored)
   middleware/            JWT auth, admin guard, error + upload-error handling
   services/              all business logic — auth, user, admin, ledger, wallet,
-                         wallet-link, kyc, file (multer), notification, portfolio,
+                         wallet-link, kyc, file (multer), notification, popup, portfolio,
                          investment, plan, trade, robot, email (nodemailer),
                          market, referral, testimonial, settings, stats
   controllers/           thin request/response glue
@@ -174,6 +190,14 @@ src/
 public/                  vanilla-JS frontend, one dark design system (assets/css/styles.css)
   assets/video/market.mp4  the supplied clip — hero background on landing + auth pages
 ```
+
+**Data layer.** Every service reaches storage through `db.<collection>` in
+`src/db/store.js`, a thin `Collection` wrapper over Drizzle (`all` / `find` /
+`findOne` / `findById` / `insert` / `update` / `updateWhere` / `remove` / `count`).
+`find`/`findOne`/`count` accept a `{column: value}` object (compiled to a SQL
+`WHERE`) or a predicate function (loads the collection and filters in memory).
+Balance changes (`applyBalanceChange`, `mutateBalance` in `ledger.service.js`) run
+in a real DB transaction with `SELECT … FOR UPDATE` on the user row.
 
 The brand mark is `public/assets/img/logo.svg` (a scalable chrome-sphere "5"
 mark) — used in every header/sidebar/footer and as the favicon. Replace that one
