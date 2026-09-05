@@ -30,7 +30,6 @@ export const config = {
   },
   paths: {
     root: ROOT_DIR,
-    data: path.join(ROOT_DIR, 'src', 'db', 'data'),
     uploads: path.join(ROOT_DIR, 'src', 'db', 'uploads'),
     public: path.join(ROOT_DIR, 'public'),
   },
