@@ -1,0 +1,21 @@
+# dependencies
+node_modules/
+
+# secrets / env
+.env
+.env.*.local
+
+# local data (JSON store — being migrated to Postgres) & uploads
+src/db/data/
+src/db/uploads/
+*.corrupt-*
+
+# raw source videos (identical copies live in public/assets/video/)
+fx movie/
+
+# editor / OS / local tooling
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
+*.log
+scratch_*
