@@ -31,8 +31,16 @@ export const config = {
   paths: {
     root: ROOT_DIR,
     uploads: path.join(ROOT_DIR, 'src', 'db', 'uploads'),
-    public: path.join(ROOT_DIR, 'public'),
+    // the two independently deployable frontend bundles
+    site: path.join(ROOT_DIR, 'frontend', 'site'),
+    app: path.join(ROOT_DIR, 'frontend', 'app'),
   },
+  // comma-separated origins allowed to call the API from a browser (CORS).
+  // empty = same-origin only (no CORS headers, current behaviour)
+  corsOrigins: (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   uploads: {
     maxBytes: 8 * 1024 * 1024, // 8 MB per file
     allowed: ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'],

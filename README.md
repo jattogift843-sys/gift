@@ -20,12 +20,38 @@ npm run seed
 npm start
 ```
 
-Open **http://localhost:4000**.
+Open **http://localhost:4000**. `npm start` serves both frontend bundles and the API together.
 
 > **Database:** the app runs on **Supabase Postgres** via Drizzle ORM. `DATABASE_URL`
 > is the Supabase *transaction pooler* connection (port 6543); `DIRECT_URL` is the
 > *session pooler* (port 5432), used only for migrations. Edit the schema in
 > `src/db/schema.js`, then `npm run db:generate && npm run db:migrate`.
+
+## Two frontends + one API
+
+The frontend is split into **two independently deployable bundles**:
+
+| Bundle | Folder | Contains | Served at |
+| --- | --- | --- | --- |
+| **Public site** | `frontend/site/` | landing page, sign-in, registration | `/`, `/login`, `/register` |
+| **Dashboard app** | `frontend/app/` | member dashboard + admin console | `/app`, `/admin` |
+
+Each folder is self-contained — drop it on any static host (Netlify / Vercel /
+S3 / nginx). Per-bundle setup is in each folder's `DEPLOY.md`. Locally, the
+Express server serves both at the URLs above, so nothing changes for development.
+
+- **`frontend/<bundle>/config.js`** holds `apiBase` and the other bundle's URL.
+  Empty by default = same origin. Set them when deploying the pieces to
+  different domains.
+- **Cross-origin:** if a bundle is on a different domain than the API, set
+  `CORS_ORIGINS` (comma-separated origins) in the API's `.env`. Empty = same-origin
+  only (default). This is the only server-side setting the split needs.
+- A few files are shared (`styles.css`, `core.js`, `i18n.js`, `testimonial-popup.js`,
+  `logo.svg`). Edit them in `frontend/app/…` then run `npm run frontend:sync` to
+  copy them into `frontend/site`.
+- **Auth handoff:** on login the public site redirects to the app with the token
+  in the URL fragment (`…/app#t=<token>`); the app picks it up, stores it, and
+  cleans the URL — this is what makes a cross-domain split work.
 
 | Portal | URL | Login |
 | --- | --- | --- |
@@ -132,7 +158,7 @@ offered at sign-up).
 
 ## Languages
 
-A **language switcher** (`public/assets/js/i18n.js`, loaded on every page) lets a
+A **language switcher** (`assets/js/i18n.js`, loaded on every page) lets a
 visitor read the whole site — landing, sign-up, dashboard and admin console,
 including dynamically rendered content — in **30+ languages** (English, French,
 Spanish, Portuguese, German, Arabic, Hindi, Chinese, Swahili, Hausa, Yoruba, Igbo,
@@ -187,9 +213,15 @@ src/
   controllers/           thin request/response glue
   routes/index.js        HTTP surface, auth guards, rate limiting, multipart routes
   jobs/scheduler.js      ROI accrual + trading-robot engines
-public/                  vanilla-JS frontend, one dark design system (assets/css/styles.css)
-  assets/video/market.mp4  the supplied clip — hero background on landing + auth pages
+  app.js                 Express assembly — CORS, static serving of both bundles
+frontend/
+  site/                  public-site bundle — landing, login, register (+ DEPLOY.md)
+  app/                   dashboard-app bundle — member dashboard + admin console (+ DEPLOY.md)
+scripts/frontend-sync.mjs   copies the shared files from frontend/app → frontend/site
 ```
+
+Both bundles are vanilla JS, no build step, one dark design system
+(`assets/css/styles.css`).
 
 **Data layer.** Every service reaches storage through `db.<collection>` in
 `src/db/store.js`, a thin `Collection` wrapper over Drizzle (`all` / `find` /
@@ -199,9 +231,9 @@ public/                  vanilla-JS frontend, one dark design system (assets/css
 Balance changes (`applyBalanceChange`, `mutateBalance` in `ledger.service.js`) run
 in a real DB transaction with `SELECT … FOR UPDATE` on the user row.
 
-The brand mark is `public/assets/img/logo.svg` (a scalable chrome-sphere "5"
-mark) — used in every header/sidebar/footer and as the favicon. Replace that one
-file to change the logo everywhere.
+The brand mark is `assets/img/logo.svg` (a scalable chrome-sphere "5" mark, in
+both bundles) — used in every header/sidebar/footer and as the favicon. Replace
+it in `frontend/app` and run `npm run frontend:sync`.
 
 The two supplied videos are the other binary assets: `market.mp4` is the landing /
 auth hero, `dashboard.mp4` is the edge-to-edge banner on the member dashboard.

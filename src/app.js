@@ -5,10 +5,34 @@ import { config } from './config/index.js';
 import api from './routes/index.js';
 import { notFoundHandler, errorHandler } from './middleware/error.js';
 
+/**
+ * Cross-origin support. Only active when CORS_ORIGINS is set — used when the
+ * frontend bundles (frontend/site, frontend/app) are hosted on a different
+ * domain than this API. With no origins configured this is a no-op and the
+ * server behaves exactly as a same-origin app.
+ */
+function cors(req, res, next) {
+  const origin = req.headers.origin;
+  if (origin && config.corsOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  return next();
+}
+
+const mp4Cache = (res, filePath) => {
+  if (filePath.endsWith('.mp4')) res.setHeader('Cache-Control', 'public, max-age=86400');
+};
+
 export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
+  if (config.corsOrigins.length) app.use(cors);
   app.use(express.json({ limit: '200kb' }));
   app.use(express.urlencoded({ extended: false }));
   app.use(cookieParser());
@@ -32,20 +56,18 @@ export function createApp() {
 
   app.use('/api', api);
 
-  // static frontend
-  app.use(
-    express.static(config.paths.public, {
-      extensions: ['html'],
-      setHeaders: (res, filePath) => {
-        if (filePath.endsWith('.mp4')) res.setHeader('Cache-Control', 'public, max-age=86400');
-      },
-    }),
-  );
+  /* -------------------------------------------------------------------------
+   * Frontend — two independently deployable bundles, also served here so that
+   * `npm start` gives a working whole. `frontend/site` wins any path it has;
+   * `frontend/app` serves what's left (its HTML entry points + app-only assets).
+   * ---------------------------------------------------------------------- */
+  app.use(express.static(config.paths.site, { extensions: ['html'], setHeaders: mp4Cache }));
+  app.use(express.static(config.paths.app, { extensions: ['html'], setHeaders: mp4Cache }));
 
-  // SPA-ish fallback for non-API GET routes -> serve the matching page or landing
+  // unknown non-API GET → the public-site landing page
   app.get(/^\/(?!api\/).*/, (req, res, next) => {
     if (req.method !== 'GET') return next();
-    res.sendFile(path.join(config.paths.public, 'index.html'));
+    return res.sendFile(path.join(config.paths.site, 'index.html'));
   });
 
   app.use('/api', notFoundHandler);
