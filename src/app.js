@@ -32,6 +32,9 @@ export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
+  // behind a proxy/load balancer (Render, nginx, …) so req.ip / rate limiting
+  // read X-Forwarded-For. TRUST_PROXY = number of hops to trust (Render = 1).
+  app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
   if (config.corsOrigins.length) app.use(cors);
   app.use(express.json({ limit: '200kb' }));
   app.use(express.urlencoded({ extended: false }));
