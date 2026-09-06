@@ -22,7 +22,9 @@ export const upload = multer({
   limits: { fileSize: config.uploads.maxBytes, files: 6 },
   fileFilter: (_req, file, cb) => {
     if (!config.uploads.allowed.includes(file.mimetype)) {
-      return cb(new Error('Only images (JPG/PNG/WebP) and PDF files are allowed'));
+      const err = new Error('Only images (JPG/PNG/WebP) and PDF files are allowed');
+      err.code = 'UPLOAD_REJECTED';
+      return cb(err);
     }
     cb(null, true);
   },

@@ -3,12 +3,20 @@ import rateLimit from 'express-rate-limit';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/http.js';
 import { upload, getFileForDownload } from '../services/file.service.js';
+import { config } from '../config/index.js';
 import * as auth from '../controllers/auth.controller.js';
 import * as acc from '../controllers/account.controller.js';
 import * as admin from '../controllers/admin.controller.js';
 
 const api = Router();
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 50, standardHeaders: true, legacyHeaders: false });
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.AUTH_RATE_LIMIT_MAX || 50),
+  standardHeaders: true,
+  legacyHeaders: false,
+  // no limit under NODE_ENV=test (end-to-end suites make hundreds of auth calls)
+  skip: () => config.env === 'test',
+});
 
 /* ---------------- auth ---------------- */
 api.post('/auth/register', authLimiter, auth.register);
