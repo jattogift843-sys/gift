@@ -44,6 +44,7 @@ function go(view) {
   renderers[view]?.();
 }
 
+let lastSupport = null;
 async function pollBadges() {
   try {
     const s = await api('/admin/stats', { silent: true });
@@ -51,7 +52,10 @@ async function pollBadges() {
     set('#b-users', s.pending.users);
     set('#b-req', s.pending.deposits + s.pending.withdrawals);
     set('#b-kyc', s.pending.kyc);
-    set('#b-support', s.pending.support || 0);
+    const sup = s.pending.support || 0;
+    if (lastSupport !== null && sup > lastSupport) toast('💬 New support message — open the Support Inbox', 'info', 6000);
+    lastSupport = sup;
+    set('#b-support', sup);
   } catch { /* */ }
 }
 
@@ -316,6 +320,7 @@ async function openUser(id) {
   const ta = d.tradingAccount || {};
   const robot = ta.robot;
   box.innerHTML = `
+    <button class="btn ghost sm" id="u-back" style="margin-bottom:12px">← Back</button>
     <div class="between"><h3>${p.name}</h3><span class="tag ${p.status}">${p.status}</span></div>
     <div class="faint" style="font-size:12px">${p.email} · joined ${fmtDay(p.createdAt)} · ref ${p.referralCode}</div>
     <div class="grid cols-2 mt-2" style="gap:8px">
@@ -452,6 +457,7 @@ async function openUser(id) {
       </div>`).join('') : '<div class="faint">No submissions</div>'}
     </div>`;
   const m = modal(box);
+  box.querySelector('#u-back').addEventListener('click', () => { m.close(); pollBadges(); });
   box.querySelectorAll('#u-tabs button').forEach((b) => b.addEventListener('click', () => {
     box.querySelectorAll('#u-tabs button').forEach((x) => x.classList.toggle('active', x === b));
     ['edit', 'balance', 'trading', 'tx', 'inv', 'wl'].forEach((t) => box.querySelector(`#ut-${t}`).classList.toggle('hidden', t !== b.dataset.t));
@@ -932,8 +938,9 @@ renderers.testimonials = async () => {
 /* ---------------- SUPPORT INBOX ---------------- */
 async function openSupportThread(userId) {
   const box = el('div');
-  box.innerHTML = '<div class="between"><h3 id="st-title">Support chat</h3><span id="st-tag"></span></div><div class="faint" id="st-sub" style="font-size:12px"></div><div id="st-chat" class="mt-2"></div>';
+  box.innerHTML = '<button class="btn ghost sm" id="st-back" style="margin-bottom:12px">← Back</button><div class="between"><h3 id="st-title">Support chat</h3><span id="st-tag"></span></div><div class="faint" id="st-sub" style="font-size:12px"></div><div id="st-chat" class="mt-2"></div>';
   const m = modal(box);
+  box.querySelector('#st-back').addEventListener('click', () => { m.close(); pollBadges(); if (active === 'support') renderers.support(); });
   mountSupportChat(box.querySelector('#st-chat'), {
     admin: true, userId, placeholder: 'Write your reply to the user…',
     onLoad: (d) => {

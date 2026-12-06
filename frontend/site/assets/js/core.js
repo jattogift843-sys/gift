@@ -239,7 +239,7 @@ const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;
  * admin=false → the signed-in user's own thread;  admin=true → the thread of `userId`.
  * Keeps itself fresh (polls) for as long as `host` stays in the page.
  */
-export function mountSupportChat(host, { admin = false, userId = null, placeholder = 'Write your message…', onLoad } = {}) {
+export function mountSupportChat(host, { admin = false, userId = null, placeholder = 'Write your message…', onLoad, topic, pollMs = 8000, canRead = () => true } = {}) {
   const base = admin ? `/admin/support/${userId}` : '/me/support';
   let files = [];
   let lastKey = '';
@@ -288,7 +288,7 @@ export function mountSupportChat(host, { admin = false, userId = null, placehold
         : `<div class="empty">${admin ? 'No messages yet.' : 'No messages yet — tell support what you need help with and they will reply here.'}</div>`;
       if (atEnd) list.scrollTop = list.scrollHeight;
     }
-    if (!admin && data.unread) api('/me/support/read', { method: 'POST', silent: true }).catch(() => {});
+    if (!admin && data.unread && canRead()) api('/me/support/read', { method: 'POST', silent: true }).catch(() => {});
     onLoad?.(data);
     return true;
   }
@@ -308,7 +308,9 @@ export function mountSupportChat(host, { admin = false, userId = null, placehold
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const body = form.elements.body.value.trim();
+    let body = form.elements.body.value.trim();
+    const tag = topic?.();
+    if (body && tag) body = `[${tag}] ${body}`;
     if (!body && !files.length) { toast('Write a message or attach a screenshot', 'error'); return; }
     const btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
@@ -328,6 +330,68 @@ export function mountSupportChat(host, { admin = false, userId = null, placehold
   });
 
   load();
-  const timer = setInterval(async () => { if (!(await load())) clearInterval(timer); }, 8000);
+  const timer = setInterval(async () => { if (!(await load())) clearInterval(timer); }, pollMs);
   return { reload: load };
+}
+
+/**
+ * Floating live-chat bubble (bottom-right, on every page of the user's area) — like Jivo/Tawk.
+ * Users can chat with support, file a complaint or ask about anything on the platform; admins answer from
+ * the admin Support Inbox. Shows an unread badge when support has replied.
+ */
+export function mountLiveChat() {
+  if (document.getElementById('lc-root')) return;
+  const TOPICS = ['Question', 'File a complaint', 'Payment issue', 'Account help', 'Trading help', 'Other'];
+  let topic = 'Question';
+  let chat = null;
+  const root = el('div', { id: 'lc-root' });
+  root.innerHTML = `
+    <button class="lc-fab" id="lc-fab" aria-label="Chat with support" title="Chat with support">
+      <span class="lc-ico">💬</span><span class="lc-badge hidden" id="lc-badge">0</span>
+    </button>
+    <section class="lc-panel hidden" id="lc-panel" role="dialog" aria-label="Support chat">
+      <header class="lc-head">
+        <div><b>Support</b><div class="lc-sub"><span class="lc-dot"></span> Online — we reply right here</div></div>
+        <button class="lc-x" id="lc-x" aria-label="Close chat">✕</button>
+      </header>
+      <div class="lc-topics" id="lc-topics">${TOPICS.map((t) => `<button type="button" class="lc-topic${t === topic ? ' on' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
+      <div class="lc-body" id="lc-body"></div>
+    </section>`;
+  document.body.append(root);
+  const fab = root.querySelector('#lc-fab');
+  const panel = root.querySelector('#lc-panel');
+  const badge = root.querySelector('#lc-badge');
+  const setBadge = (n) => { badge.textContent = n > 9 ? '9+' : n; badge.classList.toggle('hidden', !n); };
+  const open = () => {
+    panel.classList.remove('hidden');
+    fab.classList.add('is-open');
+    if (!chat) {
+      chat = mountSupportChat(root.querySelector('#lc-body'), {
+        placeholder: topic === 'File a complaint' ? 'Describe your complaint…' : 'Type your message…',
+        topic: () => (topic === 'Question' ? '' : topic),
+        pollMs: 5000,
+        canRead: () => !panel.classList.contains('hidden'),
+        onLoad: (d) => setBadge(panel.classList.contains('hidden') ? d.unread : 0),
+      });
+    } else chat.reload();
+    setBadge(0);
+  };
+  const close = () => { panel.classList.add('hidden'); fab.classList.remove('is-open'); };
+  fab.addEventListener('click', () => (panel.classList.contains('hidden') ? open() : close()));
+  root.querySelector('#lc-x').addEventListener('click', close);
+  root.querySelector('#lc-topics').addEventListener('click', (e) => {
+    const t = e.target?.dataset?.t;
+    if (!t) return;
+    topic = t;
+    root.querySelectorAll('.lc-topic').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+    const ta = root.querySelector('#lc-body textarea');
+    if (ta) { ta.placeholder = t === 'File a complaint' ? 'Describe your complaint…' : 'Type your message…'; ta.focus(); }
+  });
+  // while the panel is closed, keep the unread badge fresh
+  const poll = async () => {
+    if (!panel.classList.contains('hidden')) return;
+    try { const d = await api('/me/support', { silent: true }); setBadge(d.unread); } catch { /* */ }
+  };
+  poll();
+  setInterval(poll, 12000);
 }

@@ -1,6 +1,6 @@
 import {
   api, store, toast, $, $$, el, requireAuth, logout, modal, confirmDialog,
-  fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat,
+  fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat, mountLiveChat,
 } from '/assets/js/core.js';
 
 const state = {
@@ -73,6 +73,7 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
   if (user.status === 'suspended') { showLockout(user); return; }
   paintIdentity();
   applyAccountState();
+  mountLiveChat();
   $('#balance').textContent = C(user.balance ?? 0);
 
   const toggleSidebar = (force) => {
