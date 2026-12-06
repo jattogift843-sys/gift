@@ -2,10 +2,12 @@ import { createApp } from './src/app.js';
 import { config } from './src/config/index.js';
 import { ensureSeed } from './src/db/seed.js';
 import { startScheduler } from './src/jobs/scheduler.js';
+import { startWatchdog } from './src/utils/watchdog.js';
 
 async function main() {
   const app = createApp();
   startScheduler();
+  if (config.env === 'production') startWatchdog();
 
   const server = app.listen(config.port, () => {
     const { port } = server.address();

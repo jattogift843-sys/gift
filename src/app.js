@@ -4,6 +4,8 @@ import path from 'node:path';
 import { config } from './config/index.js';
 import api from './routes/index.js';
 import { notFoundHandler, errorHandler } from './middleware/error.js';
+import { pingDb } from './db/client.js';
+import { noteTimeout } from './utils/watchdog.js';
 
 /**
  * Cross-origin support. Only active when CORS_ORIGINS is set — used when the
@@ -51,6 +53,7 @@ export function createApp() {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setTimeout(30000, () => {
+      noteTimeout();
       if (!res.headersSent) {
         res.status(504).json({
           ok: false,
@@ -59,6 +62,17 @@ export function createApp() {
       }
     });
     next();
+  });
+
+  // deeper check — hits the database. Point the host's health check here so a wedged pool restarts the service.
+  app.get('/api/health/db', async (_req, res) => {
+    const t = Date.now();
+    try {
+      await pingDb(6000);
+      res.json({ ok: true, db: 'up', ms: Date.now() - t });
+    } catch (err) {
+      res.status(503).json({ ok: false, db: 'down', ms: Date.now() - t, error: err?.code || err?.message });
+    }
   });
 
   app.get('/api/health', (_req, res) =>
