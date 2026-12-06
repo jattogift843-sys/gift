@@ -46,6 +46,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .between { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .wrap { flex-wrap: wrap; }
 .grid { display: grid; gap: 18px; }
+/* let grid items shrink below their content width, so a wide table scrolls inside its own
+   .table-wrap instead of stretching the whole column past the screen */
+.grid > * { min-width: 0; }
 .grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
 .grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
@@ -291,7 +294,8 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .auth-alert .close { cursor: pointer; opacity: .65; font-size: 14px; padding: 0 4px; line-height: 1; }
 .auth-alert .close:hover { opacity: 1; color: #fff; }
 .auth-main { display: flex; align-items: center; justify-content: center; padding: 40px; }
-.auth-card { width: min(420px, 92vw); }
+.auth-card { width: min(420px, 100%); }
+.auth-card.wide { width: min(520px, 100%); }
 @media (max-width: 880px) { .auth-shell { grid-template-columns: 1fr; } .auth-aside { display: none; } }
 
 /* ---------- app shell (edge to edge) ---------- */
@@ -300,7 +304,7 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .sidebar {
   border-right: 1px solid var(--border); padding: 20px 14px;
   background: linear-gradient(180deg, #0c1322, #080d18);
-  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
 }
 .sidebar .brand { margin-bottom: 22px; padding: 4px 8px; }
 .side-link {
@@ -317,7 +321,9 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .side-link .i { width: 18px; text-align: center; opacity: .85; }
 .side-sep { margin: 16px 8px 8px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .9px; color: var(--faint); }
 
-.main { padding: 0; overflow-x: hidden; min-width: 0; }
+/* `clip` (not `hidden`): hidden makes .main a scroll container, which stops the sticky topbar
+   (menu, bell, language) from staying pinned while the page scrolls */
+.main { padding: 0; overflow-x: hidden; overflow-x: clip; min-width: 0; }
 .main > .topbar,
 .main > #notif-bar-slot:not(:empty),
 .main > .view.active { padding-left: var(--gutter); padding-right: var(--gutter); }
@@ -369,13 +375,38 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .dash-hero .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 
 .trade-grid { grid-template-columns: 1.6fr 1fr; gap: 18px; }
-@media (max-width: 1100px) { .trade-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .trade-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- tradingview ---------- */
 .tv-wrap { height: 480px; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--panel-solid); }
 .tv-wrap.tall { height: 560px; }
 .tv-wrap.short { height: 320px; }
 .tv-wrap > div, .tv-wrap iframe { width: 100% !important; height: 100% !important; }
+
+/* Touch devices: a chart iframe swallows swipes, so the page can't scroll past it.
+   On phones the chart sits behind a transparent guard (swipes scroll the page,
+   a tap unlocks it); the trade page adds a Draw/Done toggle and a taller chart. */
+.tv-shell { margin-bottom: 18px; scroll-margin-top: 72px; }
+.tv-stage { position: relative; }
+.tv-bar, .tv-guard { display: none; }
+@media (max-width: 760px) {
+  .tv-guard { display: block; position: absolute; inset: 0; z-index: 3; touch-action: pan-y; cursor: pointer; }
+  .tv-guard::after {
+    content: "Tap to open"; position: absolute; right: 10px; bottom: 10px; padding: 4px 10px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; background: rgba(5, 7, 13, .78); border: 1px solid var(--border-strong); color: var(--muted);
+  }
+  .tv-shell .tv-guard::after { content: "Tap to draw"; }
+  .tv-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 8px var(--gutter); font-size: 12px; line-height: 1.35; color: var(--muted);
+    background: var(--bg-1); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  }
+  .tv-bar .btn { flex-shrink: 0; }
+  .tv-shell .tv-wrap.tall { height: clamp(280px, 44vh, 380px); height: clamp(280px, 44dvh, 380px); margin-bottom: 0; }
+  .tv-shell.draw .tv-guard { display: none; }
+  .tv-shell.draw .tv-bar { color: var(--brand); }
+  .tv-shell.draw .tv-wrap.tall { height: max(320px, calc(100vh - 190px)); height: max(320px, calc(100dvh - 190px)); }
+}
 
 /* ---------- toast ---------- */
 .toasts { position: fixed; right: 18px; bottom: 18px; z-index: 200; display: grid; gap: 10px; }
@@ -401,7 +432,7 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .kv { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 13.5px; }
 .kv:last-child { border-bottom: none; }
 .kv .k { color: var(--muted); white-space: nowrap; }
-.kv > span:last-child { text-align: right; }
+.kv > span:last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }
 .spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .empty { text-align: center; padding: 40px 20px; color: var(--faint); font-size: 14px; }
@@ -500,7 +531,10 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .tst-pop .tst-who { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--muted); }
 .tst-pop .tst-avatar { width: 26px; height: 26px; border-radius: 50%; background: var(--brand-grad); color: #04121a; font-weight: 800; display: grid; place-items: center; font-size: 12px; flex-shrink: 0; }
 .tst-pop .tst-loc, .tst-pop .tst-plan { color: var(--faint); }
-@media (max-width: 520px) { .tst-pop { left: 12px; bottom: 12px; } }
+@media (max-width: 520px) {
+  .tst-pop { left: 12px; bottom: 12px; padding: 12px 14px; }
+  .tst-pop .tst-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+}
 
 .clickable { cursor: pointer; }
 .clickable:hover { background: rgba(0,224,164,.06) !important; }
@@ -508,7 +542,7 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 
 /* overview: chart + markets side by side, stacked on smaller screens */
 .ov-grid { grid-template-columns: 2fr 1fr; gap: 18px; }
-@media (max-width: 980px) { .ov-grid { grid-template-columns: 1fr; } }
+@media (max-width: 980px) { .ov-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* inside the app shell the content area is narrower than the viewport,
    so 4-up grids need to collapse earlier than on the marketing pages */
@@ -565,7 +599,7 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
   .page-head .muted { font-size: 12.5px; }
 
   /* app shell */
-  .topbar { padding-top: 10px; padding-bottom: 10px; gap: 8px; flex-wrap: nowrap; overflow-x: auto; }
+  .topbar { padding-top: 10px; padding-bottom: 10px; gap: 8px; flex-wrap: nowrap; }
   .topbar #balance { font-size: 1.1rem !important; }
   .topbar .row { flex-direction: row !important; width: auto !important; align-items: center !important; gap: 8px !important; }
   .topbar .row > * { width: auto !important; }
@@ -585,7 +619,14 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
   .auth-card { width: 100%; }
 
   .btn { padding: 10px 14px; }
+  .btn.sm { padding: 9px 13px; }
   .seg button { padding: 8px 12px; }
+  /* 16px stops iOS Safari zooming the page when a field is focused */
+  .input, select.input, textarea.input { font-size: 16px !important; }
+
+  /* notification panel: the bell sits mid-topbar, so a right-anchored 345px panel ran off the
+     left edge of the screen. It is now full-width; app.js shifts it so both edges stay on screen. */
+  .notif-panel { width: calc(100vw - 24px); max-height: min(70vh, 460px); z-index: 90; }
 }
 
 /* small phones */
