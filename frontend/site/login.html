@@ -61,7 +61,8 @@
       try {
         const session = await api('/auth/login', { method: 'POST', body: data, silent: true, timeoutMs: 30000 });
         store.token = session.token;
-        document.cookie = `token=${encodeURIComponent(session.token)}; path=/; max-age=604800; SameSite=Lax`;
+        document.cookie = `token=${encodeURIComponent(session.token)}; path=/; max-age=2592000; SameSite=Lax`;
+        try { localStorage.setItem('mt5_last_active', String(Date.now())); } catch { /* */ }
         const next = params.get('next');
         const path = next || (session.user.role === 'admin' ? '/admin' : '/app');
         location.href = `${APP_URL}${path}#t=${encodeURIComponent(session.token)}`;

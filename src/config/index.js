@@ -12,7 +12,11 @@ export const config = {
   port: Number(process.env.PORT || 4000),
   jwt: {
     secret: process.env.JWT_SECRET || 'insecure-dev-secret',
-    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    // Sessions end by inactivity (handled in the browser), never by a short token timer — so an env override
+    // can only make tokens last LONGER than a week; anything shorter is ignored.
+    expiresIn: /^(\d+)d$/.test(process.env.JWT_EXPIRES_IN || '') && parseInt(process.env.JWT_EXPIRES_IN, 10) >= 7
+      ? process.env.JWT_EXPIRES_IN
+      : '30d',
   },
   accrualIntervalMinutes: Number(process.env.ACCRUAL_INTERVAL_MINUTES || 60),
   robotTickMinutes: Number(process.env.ROBOT_TICK_MINUTES || 1),

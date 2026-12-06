@@ -56,6 +56,7 @@ export async function authenticate(req, _res, next) {
     if (!user) return next(unauthorized('Account no longer exists'));
     if (user.status === 'pending') return next(forbidden('Your account is awaiting MT5 Smart Market approval.'));
     req.user = user;
+    req.tokenIat = payload.iat;
     const blocked = restrictionFor(user, req);
     if (blocked) return next(blocked);
     return next();

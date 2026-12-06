@@ -26,7 +26,7 @@ export const store = {
     if (m) {
       const tok = decodeURIComponent(m[1]);
       store.token = tok;
-      document.cookie = `token=${encodeURIComponent(tok)}; path=/; max-age=604800; SameSite=Lax`;
+      document.cookie = `token=${encodeURIComponent(tok)}; path=/; max-age=2592000; SameSite=Lax`;
       if (location.hash && location.hash.includes('t=')) {
         history.replaceState(null, '', location.pathname + location.search);
       }
@@ -81,7 +81,14 @@ export async function api(path, { method = 'GET', body, silent = false, timeoutM
     err.code = json?.error?.code;
     throw err;
   }
+  // sliding session: the server sends a fresh token now and then while the user is active
+  if (path === '/auth/me' && json.data?.token) adoptToken(json.data.token);
   return json.data;
+}
+
+function adoptToken(tok) {
+  store.token = tok;
+  try { document.cookie = `token=${encodeURIComponent(tok)}; path=/; max-age=2592000; SameSite=Lax`; } catch { /* */ }
 }
 
 /* ---------- currency / format ---------- */
@@ -151,29 +158,78 @@ export const el = (tag, props = {}, ...kids) => {
   return node;
 };
 
+/**
+ * Resolves the signed-in user, or sends the visitor to the sign-in page.
+ * Only a definite "not signed in" answer (401 / 403) ever signs anyone out. A slow or restarting server never
+ * does — the page waits and keeps retrying instead, so signing in can never bounce you straight back out.
+ */
 export async function requireAuth(role) {
-  try {
-    let data;
-    try {
-      data = await api('/auth/me', { silent: true });
-    } catch (err) {
-      if (store.token && (err?.status === 401 || err?.message === 'network')) {
-        await new Promise((r) => setTimeout(r, 200));
-        data = await api('/auth/me', { silent: true });
-      } else {
-        throw err;
-      }
-    }
-    const user = data.user;
-    if (role && user.role !== role) {
-      location.href = user.role === 'admin' ? '/admin' : '/app';
-      return null;
-    }
-    return user;
-  } catch {
+  let overlay = null;
+  const showWaiting = () => {
+    if (overlay) return;
+    overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#05070d;color:#e8edf6;font:15px Inter,system-ui,sans-serif;text-align:center;padding:24px';
+    overlay.innerHTML = '<div><div style="font-size:34px;margin-bottom:10px">⏳</div><b>Connecting to the server…</b><div style="opacity:.65;margin-top:8px;max-width:320px">The service is waking up. This can take up to a minute — please wait, you will stay signed in.</div><a href="/login" style="color:#00e0a4;display:inline-block;margin-top:14px;font-size:13px">Sign in again instead</a></div>';
+    document.body.append(overlay);
+  };
+  const goLogin = () => {
+    store.token = null;
     location.href = `${SITE_URL}/login?next=${encodeURIComponent(location.pathname)}`;
-    return null;
+  };
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const data = await api('/auth/me', { silent: true, timeoutMs: 30000 });
+      const user = data.user;
+      overlay?.remove();
+      if (role && user.role !== role) {
+        location.href = user.role === 'admin' ? '/admin' : '/app';
+        return null;
+      }
+      startSessionGuard();
+      return user;
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        // right after sign-in the new token can take a moment to be accepted — one more try before giving up
+        if (store.token && attempt === 0) { await new Promise((r) => setTimeout(r, 600)); continue; }
+        goLogin();
+        return null;
+      }
+      showWaiting();
+      await new Promise((r) => setTimeout(r, 3000));
+    }
   }
+}
+
+/**
+ * Signed in = signed in for as long as you are using the site, however long that is. You are only signed out
+ * after you have been inactive for IDLE_MINUTES (any click, key, scroll or touch counts as activity), and the
+ * next visit then asks you to sign in again. Active sessions also keep their token fresh in the background.
+ */
+const IDLE_MINUTES = 60;
+let guardStarted = false;
+function startSessionGuard() {
+  if (guardStarted) return;
+  guardStarted = true;
+  const KEY = 'mt5_last_active';
+  const touch = () => { try { localStorage.setItem(KEY, String(Date.now())); } catch { /* */ } };
+  let lastWrite = 0;
+  const onActivity = () => { const n = Date.now(); if (n - lastWrite > 15000) { lastWrite = n; touch(); } };
+  touch();
+  ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'wheel', 'click'].forEach((e) =>
+    window.addEventListener(e, onActivity, { passive: true, capture: true }));
+  setInterval(async () => {
+    let last = Date.now();
+    try { last = Number(localStorage.getItem(KEY)) || Date.now(); } catch { /* */ }
+    if (Date.now() - last > IDLE_MINUTES * 60000) {
+      try { toast('You were signed out because you were inactive. Please sign in again.', 'info', 6000); } catch { /* */ }
+      await logout();
+    }
+  }, 30000);
+  // keep the session (and the server) warm while the user is active
+  setInterval(() => {
+    if (document.hidden) return;
+    api('/auth/me', { silent: true }).catch(() => {});
+  }, 5 * 60000);
 }
 
 export async function logout() {

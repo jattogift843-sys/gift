@@ -2,12 +2,13 @@ import { asyncHandler, ok } from '../utils/http.js';
 import * as authService from '../services/auth.service.js';
 import { getUserProfile, toPublicUser } from '../services/user.service.js';
 import { config } from '../config/index.js';
+import { signToken } from '../utils/token.js';
 
 const cookieOpts = {
   httpOnly: true,
   sameSite: 'lax',
   secure: config.env === 'production',
-  maxAge: 7 * 24 * 60 * 60 * 1000,
+  maxAge: 30 * 24 * 60 * 60 * 1000,
 };
 
 const reqCtx = (req) => ({
@@ -33,7 +34,13 @@ export const logout = asyncHandler(async (_req, res) => {
 
 export const me = asyncHandler(async (req, res) => {
   const user = (await getUserProfile(req.user.id)) || toPublicUser(req.user);
-  ok(res, { user });
+  // sliding session: an active user is never signed out by token age — hand out a fresh token every few hours
+  const out = { user };
+  if (req.tokenIat && Date.now() / 1000 - req.tokenIat > 6 * 3600) {
+    out.token = signToken({ sub: req.user.id, role: req.user.role });
+    res.cookie('token', out.token, cookieOpts);
+  }
+  ok(res, out);
 });
 
 export const changePassword = asyncHandler(async (req, res) => {
