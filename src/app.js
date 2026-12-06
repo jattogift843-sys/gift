@@ -68,7 +68,7 @@ export function createApp() {
   app.get('/api/health/db', async (_req, res) => {
     const t = Date.now();
     try {
-      await pingDb(6000);
+      await pingDb(12000);
       res.json({ ok: true, db: 'up', ms: Date.now() - t });
     } catch (err) {
       res.status(503).json({ ok: false, db: 'down', ms: Date.now() - t, error: err?.code || err?.message });

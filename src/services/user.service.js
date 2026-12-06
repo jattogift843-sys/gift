@@ -1,5 +1,5 @@
 import { db } from '../db/store.js';
-import { getUserBalanceSummary } from './ledger.service.js';
+import { getUserBalanceSummary, getBalanceSummaries } from './ledger.service.js';
 import { assertString } from '../utils/helpers.js';
 import { CURRENCY_CODES, COUNTRIES, ACCOUNT_TYPES } from '../data/reference.js';
 import { badRequest } from '../utils/errors.js';
@@ -42,9 +42,8 @@ export async function listUsers({ search = '', role, status } = {}) {
     );
   }
   rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  return Promise.all(
-    rows.map(async (u) => ({ ...toPublicUser(u), summary: await getUserBalanceSummary(u.id) })),
-  );
+  const summaries = await getBalanceSummaries(rows);
+  return rows.map((u) => ({ ...toPublicUser(u), summary: summaries.get(u.id) }));
 }
 
 export async function getUserProfile(id, summary) {

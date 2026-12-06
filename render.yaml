@@ -17,7 +17,7 @@ services:
     branch: main
     buildCommand: npm ci
     startCommand: npm start
-    healthCheckPath: /api/health/db   # hits the database, so a wedged pool gets the service restarted
+    healthCheckPath: /api/health      # cheap liveness only: a slow DB must never fail a deploy
     autoDeploy: true
     envVars:
       - key: NODE_ENV

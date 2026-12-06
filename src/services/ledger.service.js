@@ -92,12 +92,26 @@ export async function applyBalanceChange(userId, delta, txInput) {
   });
 }
 
+/** Summaries for many users at once — three queries in total, not three per user (admin lists). */
+export async function getBalanceSummaries(users) {
+  const [allTxs, allInvs] = await Promise.all([db.transactions.all(), db.investments.all()]);
+  const txBy = new Map();
+  const invBy = new Map();
+  for (const t of allTxs) { if (!txBy.has(t.userId)) txBy.set(t.userId, []); txBy.get(t.userId).push(t); }
+  for (const i of allInvs) { if (!invBy.has(i.userId)) invBy.set(i.userId, []); invBy.get(i.userId).push(i); }
+  return new Map(users.map((u) => [u.id, summarize(u, txBy.get(u.id) || [], invBy.get(u.id) || [])]));
+}
+
 export async function getUserBalanceSummary(userId) {
   const [txs, invsAll, user] = await Promise.all([
     listTransactions({ userId }),
     db.investments.find({ userId }),
     db.users.findById(userId),
   ]);
+  return summarize(user, txs, invsAll);
+}
+
+function summarize(user, txs, invsAll) {
   const sum = (pred) => money(txs.filter(pred).reduce((a, t) => a + t.amount, 0));
   return {
     balance: user ? Number(user.balance) : 0,

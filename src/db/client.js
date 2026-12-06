@@ -21,7 +21,7 @@ if (!url) {
 export const sql = postgres(url, {
   prepare: false,
   ssl: process.env.DATABASE_SSL === 'off' ? false : 'require',
-  max: Number(process.env.PG_POOL_MAX || 5),
+  max: Number(process.env.PG_POOL_MAX || 8),
   idle_timeout: 30,
   connect_timeout: 10,
   max_lifetime: 60 * 5,

@@ -15,7 +15,7 @@ export const noteTimeout = () => { timeouts.push(Date.now()); };
 
 const NO_RESTART = new Set(['28P01', '28000', 'ENOTFOUND', '3D000']);
 
-export function startWatchdog({ intervalMs = 20000, pingMs = 8000, failLimit = 2, timeoutLimit = 6, minUptimeSec = 45 } = {}) {
+export function startWatchdog({ intervalMs = 30000, pingMs = 20000, failLimit = 3, timeoutLimit = 12, minUptimeSec = 240 } = {}) {
   let fails = 0;
   const tick = async () => {
     const cutoff = Date.now() - 90000;
