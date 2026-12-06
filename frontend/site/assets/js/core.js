@@ -34,32 +34,47 @@ export const store = {
   } catch { /* ignore */ }
 })();
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * API call with built-in resilience. While the server restarts or its database reconnects (a minute at most)
+ * reads and sign-in are retried automatically instead of failing at once. Other writes are never retried,
+ * so nothing is ever submitted twice.
+ */
 export async function api(path, { method = 'GET', body, silent = false, timeoutMs = 25000 } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (store.token) headers.Authorization = `Bearer ${store.token}`;
+  const retryable = method === 'GET' || path === '/auth/login';
+  const delays = retryable ? [1500, 4000, 8000] : [];
   let res;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    res = await fetch(`${API_BASE}${path}`, {
-      method,
-      headers,
-      credentials: 'include',
-      cache: 'no-store',
-      signal: controller.signal,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch (err) {
-    const isTimeout = err?.name === 'AbortError';
-    const msg = isTimeout ? 'Request timed out — please check your connection' : 'Network error — is the server running?';
-    if (!silent) toast(msg, 'error');
-    throw new Error(isTimeout ? 'timeout' : 'network');
-  } finally {
-    clearTimeout(timer);
+  for (let attempt = 0; ; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      res = await fetch(`${API_BASE}${path}`, {
+        method,
+        headers,
+        credentials: 'include',
+        cache: 'no-store',
+        signal: controller.signal,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      // gateway errors = server restarting / database reconnecting → try again shortly
+      if ([502, 503, 504].includes(res.status) && attempt < delays.length) { await sleep(delays[attempt]); continue; }
+      break;
+    } catch (err) {
+      if (attempt < delays.length) { await sleep(delays[attempt]); continue; }
+      const isTimeout = err?.name === 'AbortError';
+      const msg = isTimeout ? 'Request timed out — please check your connection' : 'Network error — is the server running?';
+      if (!silent) toast(msg, 'error');
+      throw new Error(isTimeout ? 'timeout' : 'network');
+    } finally {
+      clearTimeout(timer);
+    }
   }
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.ok === false) {
-    const msg = json?.error?.message || `Request failed (${res.status})`;
+    const msg = json?.error?.message || (res.status >= 502 ? 'The service is restarting — please try again in a moment' : `Request failed (${res.status})`);
     if (!silent) toast(msg, 'error');
     const err = new Error(msg);
     err.status = res.status;
