@@ -14,6 +14,10 @@ let active = 'overview';
   $('#admin-name').textContent = user.name;
   $('#logout').addEventListener('click', logout);
   $('#toggle').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
+  document.addEventListener('click', (e) => {
+    const sb = $('#sidebar');
+    if (sb.classList.contains('open') && !sb.contains(e.target) && !e.target.closest('#toggle')) sb.classList.remove('open');
+  });
   $('#run-accrual').addEventListener('click', runAccrual);
   $$('#nav .side-link').forEach((l) => l.addEventListener('click', () => go(l.dataset.view)));
   try {

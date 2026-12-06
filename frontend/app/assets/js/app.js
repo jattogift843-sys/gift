@@ -74,6 +74,10 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
 
   $('#logout').addEventListener('click', logout);
   $('#toggle').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
+  document.addEventListener('click', (e) => {
+    const sb = $('#sidebar');
+    if (sb.classList.contains('open') && !sb.contains(e.target) && !e.target.closest('#toggle')) sb.classList.remove('open');
+  });
   $$('#nav .side-link').forEach((l) => l.addEventListener('click', () => go(l.dataset.view)));
   wireBell();
 
@@ -182,6 +186,9 @@ function wireBell() {
     e.stopPropagation();
     panel.classList.toggle('hidden');
     if (!panel.classList.contains('hidden')) {
+      // phones: line the panel's right edge up with the screen edge (12px gutter), not the bell's
+      const vw = document.documentElement.clientWidth;
+      panel.style.right = vw <= 760 ? `${Math.round(bell.getBoundingClientRect().right - (vw - 12))}px` : '';
       const { items } = await api('/me/notifications', { silent: true });
       panel.innerHTML = items.slice(0, 15).map(notifItemHtml).join('') || '<div class="empty">No notifications</div>';
       panel.insertAdjacentHTML('afterbegin', '<div class="between" style="padding:10px 15px;border-bottom:1px solid var(--border)"><b style="font-size:13px">Notifications</b><a style="font-size:12px;color:var(--brand)" id="np-all">Mark all read</a></div>');
@@ -395,7 +402,10 @@ renderers.overview = () => {
         <div class="between" style="margin-bottom:10px"><h3 id="ov-chart-title">EUR / USD</h3>
           <select class="input" id="ov-chart-sym" style="max-width:150px;padding:7px 30px 7px 12px;font-size:12.5px"></select>
         </div>
-        <div class="tv-wrap short" id="ov-chart"></div>
+        <div class="tv-stage">
+          <div class="tv-wrap short" id="ov-chart"></div>
+          <div class="tv-guard" data-goto="trade" title="Open the trading desk"></div>
+        </div>
       </div>
       <div class="card">
         <div class="between"><h3>Markets</h3><button class="btn sm ghost" data-goto="trade">Trade</button></div>
@@ -735,7 +745,16 @@ renderers.trade = async () => {
     ${head('Trading desk', 'Multi-asset execution — FX, metals, indices and crypto. Charts by TradingView.')}
     ${robot ? `<div class="notif-bar"><span class="ico">🤖</span><div>Your <b>${robot.name}</b> is running — ${robot.stats.trades} trade(s), profit <b class="${robot.stats.netPnl >= 0 ? 'up' : 'down'}">${C(robot.stats.netPnl)}</b> of ${C(robot.targetProfit)} target. <a style="color:var(--brand);cursor:pointer" data-goto="aibot">Manage AI bot →</a></div></div>` : ''}
     ${bal <= 0 ? `<div class="notif-bar warning"><span class="ico">💰</span><div>You need a funded balance to open a trade. <a style="color:var(--brand);cursor:pointer" data-goto="deposit">Deposit funds →</a></div></div>` : ''}
-    <div class="tv-wrap tall bleed" id="tv-chart" style="margin-bottom:18px;border-left:0;border-right:0;border-radius:0"></div>
+    <div class="tv-shell bleed" id="tv-shell">
+      <div class="tv-bar">
+        <span id="tv-hint">Swipe to scroll the page. Tap Draw to use the chart.</span>
+        <button type="button" class="btn sm" id="tv-mode">✏️ Draw</button>
+      </div>
+      <div class="tv-stage">
+        <div class="tv-wrap tall" id="tv-chart" style="border-left:0;border-right:0;border-radius:0"></div>
+        <div class="tv-guard" id="tv-guard"></div>
+      </div>
+    </div>
     <div class="grid trade-grid">
       <div class="card">
         <div class="between"><h3>Market watch</h3><span class="faint" style="font-size:12px">updates every 5s</span></div>
@@ -771,6 +790,18 @@ renderers.trade = async () => {
   ['t-lots', 't-lev'].forEach((id) => $(`#${id}`).addEventListener('input', estMargin));
   sel.addEventListener('change', () => { state.chartSym = sel.value; estMargin(); mountChart('tv-chart', sel.value, { interval: '60', tall: true }); });
   $('#t-open').addEventListener('click', openPosition);
+  /* phones: the chart is scroll-safe by default; "Draw" unlocks it (and makes it taller) */
+  const shell = $('#tv-shell');
+  const setDraw = (on) => {
+    shell.classList.toggle('draw', on);
+    $('#tv-mode').textContent = on ? '✓ Done' : '✏️ Draw';
+    $('#tv-hint').textContent = on
+      ? 'Drawing mode — use the tools on the left. Tap Done to scroll the page again.'
+      : 'Swipe to scroll the page. Tap Draw to use the chart.';
+    if (on) shell.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+  $('#tv-mode').addEventListener('click', () => setDraw(!shell.classList.contains('draw')));
+  $('#tv-guard').addEventListener('click', () => setDraw(true));
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => go(b.dataset.goto)));
   mountChart('tv-chart', sel.value, { interval: '60', tall: true });
   paintQuotes(); await loadTrades(); estMargin();

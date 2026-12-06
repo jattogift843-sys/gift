@@ -46,6 +46,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .between { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .wrap { flex-wrap: wrap; }
 .grid { display: grid; gap: 18px; }
+/* let grid items shrink below their content width, so a wide table scrolls inside its own
+   .table-wrap instead of stretching the whole column past the screen */
+.grid > * { min-width: 0; }
 .grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
 .grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
@@ -81,11 +84,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
   filter: drop-shadow(0 0 10px rgba(210, 220, 230, .28));
 }
 .nav-links { display: flex; align-items: center; gap: 24px; }
-.nav-links a { color: var(--muted); font-size: 14px; font-weight: 500; }
+.nav-links a { color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; }
 .nav-links a:hover { color: var(--text); }
-@media (max-width: 860px) { .nav-links { gap: 16px; } }
+@media (max-width: 1000px) { .nav-links { gap: 15px; } .nav-links a { font-size: 13px; } }
+@media (max-width: 900px) { .nav-links { gap: 12px; } .nav-links .hide-sm { display: none; } }
 @media (max-width: 760px) {
-  .nav-links .hide-sm { display: none; }
   .brand { font-size: 14px; }
   .nav .container { height: 58px; gap: 8px; }
   .brand .mark { width: 28px; height: 28px; }
@@ -93,8 +96,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .nav-links a { font-size: 13px; }
 }
 @media (max-width: 430px) {
-  .brand { font-size: 12.5px; letter-spacing: 0; }
-  .nav-links { gap: 9px; }
+  .brand { font-size: 12.5px; letter-spacing: 0; white-space: normal; line-height: 1.15; min-width: 0; gap: 8px; }
+  .nav .container { gap: 6px; }
+  .nav-links { gap: 8px; flex-shrink: 0; }
   .nav-links a { font-size: 12.5px; }
   .nav-links a.btn { padding: 7px 11px; }
 }
@@ -259,7 +263,8 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .auth-aside .veil { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5,7,13,.3), rgba(5,7,13,.85)); z-index: 1; }
 .auth-aside .content { position: relative; z-index: 2; }
 .auth-main { display: flex; align-items: center; justify-content: center; padding: 40px; }
-.auth-card { width: min(420px, 92vw); }
+.auth-card { width: min(420px, 100%); }
+.auth-card.wide { width: min(520px, 100%); }
 @media (max-width: 880px) { .auth-shell { grid-template-columns: 1fr; } .auth-aside { display: none; } }
 
 /* ---------- app shell (edge to edge) ---------- */
@@ -268,7 +273,7 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .sidebar {
   border-right: 1px solid var(--border); padding: 20px 14px;
   background: linear-gradient(180deg, #0c1322, #080d18);
-  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
 }
 .sidebar .brand { margin-bottom: 22px; padding: 4px 8px; }
 .side-link {
@@ -285,7 +290,9 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .side-link .i { width: 18px; text-align: center; opacity: .85; }
 .side-sep { margin: 16px 8px 8px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .9px; color: var(--faint); }
 
-.main { padding: 0; overflow-x: hidden; min-width: 0; }
+/* `clip` (not `hidden`): hidden makes .main a scroll container, which stops the sticky topbar
+   (menu, bell, language) from staying pinned while the page scrolls */
+.main { padding: 0; overflow-x: hidden; overflow-x: clip; min-width: 0; }
 .main > .topbar,
 .main > #notif-bar-slot:not(:empty),
 .main > .view.active { padding-left: var(--gutter); padding-right: var(--gutter); }
@@ -302,7 +309,7 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 920px) {
   .shell { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; z-index: 60; transform: translateX(-100%); transition: transform .25s ease; width: 250px; }
+  .sidebar { position: fixed; z-index: 60; transform: translateX(-100%); transition: transform .25s ease; width: min(250px, 82vw); padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   .sidebar.open { transform: none; box-shadow: 0 0 0 100vw rgba(0,0,0,.5); }
   .topbar-toggle { display: inline-flex !important; }
 }
@@ -331,13 +338,38 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .dash-hero .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 
 .trade-grid { grid-template-columns: 1.6fr 1fr; gap: 18px; }
-@media (max-width: 1100px) { .trade-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .trade-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- tradingview ---------- */
 .tv-wrap { height: 480px; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--panel-solid); }
 .tv-wrap.tall { height: 560px; }
 .tv-wrap.short { height: 320px; }
 .tv-wrap > div, .tv-wrap iframe { width: 100% !important; height: 100% !important; }
+
+/* Touch devices: a chart iframe swallows swipes, so the page can't scroll past it.
+   On phones the chart sits behind a transparent guard (swipes scroll the page,
+   a tap unlocks it); the trade page adds a Draw/Done toggle and a taller chart. */
+.tv-shell { margin-bottom: 18px; scroll-margin-top: 72px; }
+.tv-stage { position: relative; }
+.tv-bar, .tv-guard { display: none; }
+@media (max-width: 760px) {
+  .tv-guard { display: block; position: absolute; inset: 0; z-index: 3; touch-action: pan-y; cursor: pointer; }
+  .tv-guard::after {
+    content: "Tap to open"; position: absolute; right: 10px; bottom: 10px; padding: 4px 10px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; background: rgba(5, 7, 13, .78); border: 1px solid var(--border-strong); color: var(--muted);
+  }
+  .tv-shell .tv-guard::after { content: "Tap to draw"; }
+  .tv-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 8px var(--gutter); font-size: 12px; line-height: 1.35; color: var(--muted);
+    background: var(--bg-1); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  }
+  .tv-bar .btn { flex-shrink: 0; }
+  .tv-shell .tv-wrap.tall { height: clamp(280px, 44vh, 380px); height: clamp(280px, 44dvh, 380px); margin-bottom: 0; }
+  .tv-shell.draw .tv-guard { display: none; }
+  .tv-shell.draw .tv-bar { color: var(--brand); }
+  .tv-shell.draw .tv-wrap.tall { height: max(320px, calc(100vh - 190px)); height: max(320px, calc(100dvh - 190px)); }
+}
 
 /* ---------- toast ---------- */
 .toasts { position: fixed; right: 18px; bottom: 18px; z-index: 200; display: grid; gap: 10px; }
@@ -462,7 +494,10 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .tst-pop .tst-who { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--muted); }
 .tst-pop .tst-avatar { width: 26px; height: 26px; border-radius: 50%; background: var(--brand-grad); color: #04121a; font-weight: 800; display: grid; place-items: center; font-size: 12px; flex-shrink: 0; }
 .tst-pop .tst-loc, .tst-pop .tst-plan { color: var(--faint); }
-@media (max-width: 520px) { .tst-pop { left: 12px; bottom: 12px; } }
+@media (max-width: 520px) {
+  .tst-pop { left: 12px; bottom: 12px; padding: 12px 14px; }
+  .tst-pop .tst-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+}
 
 .clickable { cursor: pointer; }
 .clickable:hover { background: rgba(0,224,164,.06) !important; }
@@ -470,7 +505,7 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
 
 /* overview: chart + markets side by side, stacked on smaller screens */
 .ov-grid { grid-template-columns: 2fr 1fr; gap: 18px; }
-@media (max-width: 980px) { .ov-grid { grid-template-columns: 1fr; } }
+@media (max-width: 980px) { .ov-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* inside the app shell the content area is narrower than the viewport,
    so 4-up grids need to collapse earlier than on the marketing pages */
@@ -545,7 +580,14 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
   .auth-card { width: 100%; }
 
   .btn { padding: 11px 15px; }
+  .btn.sm { padding: 9px 13px; }
   .seg button { padding: 8px 12px; }
+  /* 16px stops iOS Safari zooming the page when a field is focused */
+  .input, select.input, textarea.input { font-size: 16px !important; }
+
+  /* notification panel: the bell sits mid-topbar, so a right-anchored 345px panel ran off the
+     left edge of the screen. It is now full-width; app.js shifts it so both edges stay on screen. */
+  .notif-panel { width: calc(100vw - 24px); max-height: min(70vh, 460px); z-index: 90; }
 }
 
 /* small phones */
