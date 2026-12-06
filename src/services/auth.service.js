@@ -130,14 +130,9 @@ export async function login({ email, password }, ctx = {}) {
     record('pending');
     throw forbidden('Your account is awaiting MT5 Smart Market approval. You will be notified by email once your account is approved.');
   }
-  if (user.status === 'suspended') {
-    record('suspended');
-    throw forbidden(user.frozenReason
-      ? `Your account is frozen: ${user.frozenReason}. Please contact support.`
-      : 'Your account is frozen. Please contact support.');
-  }
-
-  record('success');
+  // Frozen and suspended accounts may still sign in: a frozen one sees its account
+  // read-only, a suspended one only reaches the support screen (see middleware/auth.js).
+  record(user.status === 'active' ? 'success' : user.status);
   db.users.update(user.id, { lastLoginAt: nowISO() }).catch((err) => console.error('[lastLoginAt update] failed:', err?.message || err));
   notify(user.id, {
     type: 'login',

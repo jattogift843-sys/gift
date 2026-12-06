@@ -230,3 +230,104 @@ export function promptDialog(message, { title = 'Enter a value', placeholder = '
     if (!multiline) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(input.value); });
   });
 }
+
+/* ---------- support chat (used by the user's Support screen, the suspended lock-out screen and the admin inbox) ---------- */
+const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/**
+ * Renders a message thread + composer (text box and screenshot attachments) into `host`.
+ * admin=false → the signed-in user's own thread;  admin=true → the thread of `userId`.
+ * Keeps itself fresh (polls) for as long as `host` stays in the page.
+ */
+export function mountSupportChat(host, { admin = false, userId = null, placeholder = 'Write your message…', onLoad } = {}) {
+  const base = admin ? `/admin/support/${userId}` : '/me/support';
+  let files = [];
+  let lastKey = '';
+  host.innerHTML = `
+    <div class="sc">
+      <div class="sc-list" aria-live="polite"><div class="empty">Loading…</div></div>
+      <form class="sc-form">
+        <textarea class="input" name="body" rows="3" maxlength="4000" placeholder="${escHtml(placeholder)}"></textarea>
+        <div class="sc-files"></div>
+        <div class="sc-actions">
+          <label class="btn ghost sm sc-attach">📎 Attach screenshot
+            <input type="file" accept="image/*,application/pdf" multiple hidden />
+          </label>
+          <button class="btn primary sm" type="submit">${admin ? 'Send reply' : 'Send message'}</button>
+        </div>
+      </form>
+    </div>`;
+  const list = host.querySelector('.sc-list');
+  const form = host.querySelector('.sc-form');
+  const fileBox = host.querySelector('.sc-files');
+  const picker = host.querySelector('input[type=file]');
+
+  const fileUrl = (a) => `${API_BASE}/files/${a.id}`;
+  const bubble = (m) => {
+    const mine = admin ? m.sender === 'admin' : m.sender === 'user';
+    const att = (m.attachments || []).map((a) => (/^image\//.test(a.mimetype || '')
+      ? `<a href="${fileUrl(a)}" target="_blank" rel="noopener"><img class="sc-img" src="${fileUrl(a)}" alt="${escHtml(a.originalName)}" loading="lazy" /></a>`
+      : `<a class="sc-doc" href="${fileUrl(a)}" target="_blank" rel="noopener">📄 ${escHtml(a.originalName || 'file')}</a>`)).join('');
+    return `<div class="sc-msg ${mine ? 'mine' : 'theirs'}">
+      <div class="sc-who">${m.sender === 'admin' ? 'Support' : (admin ? 'User' : 'You')} · ${fmtDate(m.createdAt)}</div>
+      ${m.body ? `<div class="sc-body">${escHtml(m.body).replace(/\n/g, '<br>')}</div>` : ''}
+      ${att ? `<div class="sc-att">${att}</div>` : ''}
+    </div>`;
+  };
+
+  async function load() {
+    if (!host.isConnected) return false;
+    let data;
+    try { data = await api(base, { silent: true }); } catch { return true; }
+    const key = data.messages.map((m) => m.id).join(',');
+    if (key !== lastKey) {
+      const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60 || !lastKey;
+      lastKey = key;
+      list.innerHTML = data.messages.length
+        ? data.messages.map(bubble).join('')
+        : `<div class="empty">${admin ? 'No messages yet.' : 'No messages yet — tell support what you need help with and they will reply here.'}</div>`;
+      if (atEnd) list.scrollTop = list.scrollHeight;
+    }
+    if (!admin && data.unread) api('/me/support/read', { method: 'POST', silent: true }).catch(() => {});
+    onLoad?.(data);
+    return true;
+  }
+
+  const paintFiles = () => {
+    fileBox.innerHTML = files.map((f, i) => `<span class="file-chip">📎 ${escHtml(f.name)}<span class="rm" data-i="${i}">✕</span></span>`).join('');
+  };
+  fileBox.addEventListener('click', (e) => {
+    const i = e.target?.dataset?.i;
+    if (i !== undefined) { files.splice(Number(i), 1); paintFiles(); }
+  });
+  picker.addEventListener('change', () => {
+    files = files.concat([...picker.files]).slice(0, 4);
+    picker.value = '';
+    paintFiles();
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = form.elements.body.value.trim();
+    if (!body && !files.length) { toast('Write a message or attach a screenshot', 'error'); return; }
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const fd = new FormData();
+      if (body) fd.append('body', body);
+      files.forEach((f) => fd.append('screenshots', f));
+      const headers = {};
+      if (store.token) headers.Authorization = `Bearer ${store.token}`;
+      const res = await fetch(`${API_BASE}${base}`, { method: 'POST', headers, credentials: 'include', body: fd });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.ok === false) { toast(json?.error?.message || 'Could not send', 'error'); return; }
+      form.reset(); files = []; paintFiles(); lastKey = '';
+      toast(admin ? 'Reply sent' : 'Message sent — support will reply here', 'success');
+      await load();
+    } catch { toast('Network error — please try again', 'error'); } finally { btn.disabled = false; }
+  });
+
+  load();
+  const timer = setInterval(async () => { if (!(await load())) clearInterval(timer); }, 8000);
+  return { reload: load };
+}

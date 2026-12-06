@@ -7,6 +7,7 @@ import { config } from '../config/index.js';
 import * as auth from '../controllers/auth.controller.js';
 import * as acc from '../controllers/account.controller.js';
 import * as admin from '../controllers/admin.controller.js';
+import * as support from '../controllers/support.controller.js';
 
 const api = Router();
 const authLimiter = rateLimit({
@@ -64,6 +65,10 @@ api.post('/me/notifications/read-all', acc.markAllNotificationsRead);
 api.post('/me/notifications/:id/read', acc.markNotificationRead);
 api.delete('/me/notifications/:id', acc.deleteNotification);
 
+api.get('/me/support', support.myThread);
+api.post('/me/support/read', support.myThreadRead);
+api.post('/me/support', upload.array('screenshots', 4), support.mySend);
+
 api.get('/me/popups', acc.listMyPopups);
 api.post('/me/popups/:id/ack', acc.ackMyPopup);
 
@@ -113,6 +118,8 @@ a.post('/users/:id/approve', admin.approveUserReq);
 a.post('/users/:id/reject', admin.rejectUserReq);
 a.post('/users/:id/freeze', admin.freezeUserReq);
 a.post('/users/:id/unfreeze', admin.unfreezeUserReq);
+a.post('/users/:id/suspend', admin.suspendUserReq);
+a.post('/users/:id/unsuspend', admin.unsuspendUserReq);
 a.post('/users/:id/trade', admin.openTradeForUser);
 a.post('/users/:id/robot', admin.startRobot);
 
@@ -157,6 +164,10 @@ a.post('/kyc/:id/review', admin.kycReview);
 
 a.get('/wallets', admin.allWallets);
 a.post('/wallets/:id/verify', admin.verifyWallet);
+
+a.get('/support', support.inbox);
+a.get('/support/:userId', support.thread);
+a.post('/support/:userId', upload.array('screenshots', 4), support.reply);
 
 a.post('/notifications/broadcast', admin.sendBroadcast);
 

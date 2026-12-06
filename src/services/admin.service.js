@@ -43,43 +43,65 @@ export async function rejectUser(id, adminId, reason) {
   return getUserProfile(id);
 }
 
-export async function freezeUser(id, adminId, frozen, reason) {
+/**
+ * Change how restricted an account is.
+ *   mode 'frozen'    — read-only: the user can sign in and look, but cannot move money or trade.
+ *   mode 'suspended' — locked out: the user can only reach the support screen and message support.
+ *   mode 'active'    — everything restored.
+ */
+export async function setAccess(id, adminId, mode, reason) {
+  if (!['active', 'frozen', 'suspended'].includes(mode)) throw badRequest('Unknown account status');
   const user = await db.users.findById(id);
   if (!user) throw notFound('User not found');
-  if (user.role === 'admin') throw forbidden('Cannot freeze an admin account');
+  if (user.role === 'admin') throw forbidden('Cannot restrict an admin account');
+  if (user.status === 'pending') throw badRequest('This account is still awaiting approval');
+  const restricted = mode !== 'active';
   await db.users.update(id, {
-    status: frozen ? 'suspended' : 'active',
-    frozenReason: frozen ? (reason || 'Account frozen by MT5 Smart Market') : '',
-    frozenAt: frozen ? nowISO() : null,
-    frozenBy: frozen ? adminId : null,
+    status: mode,
+    frozenReason: restricted ? (reason || '') : '',
+    frozenAt: restricted ? nowISO() : null,
+    frozenBy: restricted ? adminId : null,
   });
-  // stop any running AI bot when freezing — settle it so the stake + profit is returned
-  if (frozen) {
+  // stop any running AI bot when restricting — settle it so the stake + profit is returned
+  if (restricted) {
     const running = await db.robots.find({ userId: id, status: 'active' });
     for (const r of running) {
       try { await completeBot(r.id, 'stopped'); } catch { /* leave the row as-is if settlement fails */ }
     }
   }
-  notify(id, {
-    type: 'account',
-    title: frozen ? 'Account frozen' : 'Account unfrozen',
-    body: frozen
-      ? (reason || 'Your account has been temporarily frozen. Please contact support.')
-      : 'Your account has been reactivated. You can sign in and trade again.',
-    level: frozen ? 'danger' : 'success',
-  });
+  const TEXT = {
+    frozen: {
+      title: 'Account frozen',
+      body: reason || 'Your account is frozen. You can view your account, but you cannot make transfers or other changes. Contact support to have it restored.',
+      mail: `Your account has been frozen${reason ? `: ${reason}` : ''}. You can still sign in and view your account, but you cannot make transfers, trade or change anything. Contact support to resolve this.`,
+      subject: 'Your MT5 Smart Market account has been frozen',
+      level: 'danger',
+    },
+    suspended: {
+      title: 'Account suspended',
+      body: reason || 'Your account is suspended. Contact support and they will help you get it activated.',
+      mail: `Your account has been suspended${reason ? `: ${reason}` : ''}. Sign in to message support — they will assist you, and access is restored once the issue is resolved.`,
+      subject: 'Your MT5 Smart Market account has been suspended',
+      level: 'danger',
+    },
+    active: {
+      title: 'Account reactivated',
+      body: 'Your account has been reactivated. Full access has been restored.',
+      mail: 'Your account has been reactivated. Full access has been restored.',
+      subject: 'Your MT5 Smart Market account has been reactivated',
+      level: 'success',
+    },
+  }[mode];
+  notify(id, { type: 'account', title: TEXT.title, body: TEXT.body, level: TEXT.level });
   if ((await getSettings()).emailAlertsEnabled) {
-    sendEmail({
-      userId: id,
-      subject: frozen ? 'Your MT5 Smart Market account has been frozen' : 'Your MT5 Smart Market account has been reactivated',
-      body: frozen
-        ? `Your account has been frozen${reason ? `: ${reason}` : ''}. While frozen you cannot sign in, trade or withdraw. Contact support to resolve this.`
-        : 'Your account has been reactivated. Full access has been restored.',
-      category: 'account',
-    }).catch(() => {});
+    sendEmail({ userId: id, subject: TEXT.subject, body: TEXT.mail, category: 'account' }).catch(() => {});
   }
   return getUserProfile(id);
 }
+
+/** Kept for existing callers: freeze (read-only) or restore. */
+export const freezeUser = (id, adminId, frozen, reason) =>
+  setAccess(id, adminId, frozen ? 'frozen' : 'active', reason);
 
 /**
  * Hard-delete a user and everything attached to them — EXCEPT their KYC

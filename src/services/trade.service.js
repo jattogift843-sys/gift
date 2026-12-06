@@ -37,7 +37,7 @@ async function maybeEmail(userId, subject, body, category = 'trade') {
 export async function openTrade(userId, { symbol, side, lots, leverage = 10 }, { asAdmin = false, source = 'user' } = {}) {
   const user = await db.users.findById(userId);
   if (!user) throw notFound('User not found');
-  if (!asAdmin && user.status === 'suspended') throw forbidden('This account is frozen.');
+  if (!asAdmin && (user.status === 'suspended' || user.status === 'frozen')) throw forbidden('This account is not allowed to trade right now.');
   if (!asAdmin && Number(user.balance) <= 0) {
     throw badRequest('You need a funded balance to trade. Please make a deposit first.');
   }

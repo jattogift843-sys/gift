@@ -35,6 +35,7 @@
         <div class="side-link" data-view="referrals"><span class="i">👥</span> Referrals</div>
         <div class="side-link" data-view="profile"><span class="i">👤</span> Profile</div>
         <div class="side-link" data-view="security"><span class="i">🔒</span> Security</div>
+        <div class="side-link" data-view="support"><span class="i">💬</span> Support</div>
       </nav>
       <div style="margin-top:24px;padding:0 8px">
         <button class="btn ghost block sm" id="logout">Sign out</button>
@@ -48,6 +49,7 @@
           <div>
             <div class="muted" style="font-size:12.5px">Available balance</div>
             <div class="mono" style="font-size:1.4rem;font-weight:700" id="balance">—</div>
+            <div id="acct-flag"></div>
           </div>
           <div class="row" style="align-items:center;gap:14px">
             <div class="bell" id="bell" title="Notifications">🔔<span class="count hidden" id="bell-count">0</span>
@@ -79,6 +81,7 @@
       <section class="view" id="view-referrals"></section>
       <section class="view" id="view-profile"></section>
       <section class="view" id="view-security"></section>
+      <section class="view" id="view-support"></section>
     </main>
   </div>
 

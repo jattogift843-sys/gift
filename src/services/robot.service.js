@@ -83,7 +83,7 @@ export async function startBot(userId, input, actor = 'user') {
   if (!cfg.enabled) throw badRequest('The AI trading bot is not available right now.');
   const user = await db.users.findById(userId);
   if (!user) throw notFound('User not found');
-  if (user.status === 'suspended') throw forbidden('This account is frozen.');
+  if (user.status === 'suspended' || user.status === 'frozen') throw forbidden('This account is not allowed to trade right now.');
   if (await getRobotForUser(userId)) throw badRequest('You already have an AI bot running — stop it before starting a new one.');
 
   const durationDays = Number(input.durationDays);
@@ -205,7 +205,7 @@ export async function stopBotForUser(userId) {
 
 export async function runRobotOnce(robot) {
   const user = await db.users.findById(robot.userId);
-  if (!user || user.status === 'suspended') return null;
+  if (!user || user.status === 'suspended' || user.status === 'frozen') return null;
 
   const symbol = robot.symbols[Math.floor(Math.random() * robot.symbols.length)] || 'EURUSD';
   const price = (await priceOf(symbol)) || 1;

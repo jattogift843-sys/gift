@@ -1,6 +1,6 @@
 import {
   api, toast, $, $$, el, requireAuth, logout, modal, confirmDialog, promptDialog,
-  fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo,
+  fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat,
 } from '/assets/js/core.js';
 
 const state = { admin: null, base: 'USD', cfg: null, quotes: [] };
@@ -51,6 +51,7 @@ async function pollBadges() {
     set('#b-users', s.pending.users);
     set('#b-req', s.pending.deposits + s.pending.withdrawals);
     set('#b-kyc', s.pending.kyc);
+    set('#b-support', s.pending.support || 0);
   } catch { /* */ }
 }
 
@@ -76,7 +77,7 @@ renderers.overview = async () => {
   v.innerHTML = `
     ${head('Platform overview', 'Live snapshot of the whole book.')}
     <div class="grid cols-4">
-      ${stat('Users', s.users.total, `${s.users.active} active · ${s.users.pending} pending · ${s.users.suspended} suspended`)}
+      ${stat('Users', s.users.total, `${s.users.active} active · ${s.users.pending} pending · ${s.users.frozen || 0} frozen · ${s.users.suspended} suspended`)}
       ${stat('Total balances', C(s.money.totalBalances))}
       ${stat('Deposits', C(s.money.deposits), 'confirmed', 'up')}
       ${stat('Withdrawals', C(s.money.withdrawals), 'paid out', 'down')}
@@ -146,7 +147,7 @@ function reqRow(t) {
     <td>${t.method || '—'}${t.meta?.bank ? `<div class="faint" style="font-size:11px">🏦 ${t.meta.bank.bankName}, ${t.meta.bank.bankCountry} · ${t.meta.bank.accountNumber}<br>SWIFT/Routing ${t.meta.bank.swift} · <b>Click to view full details</b></div>` : `<div class="faint" style="font-size:11px;word-break:break-all">${t.meta?.destination || t.reference || ''}</div>`}${t.meta?.proofFileIds?.length ? `<span class="pill">📎 ${t.meta.proofFileIds.length} proof</span>` : ''}</td>
     <td class="faint nowrap">${fmtDate(t.createdAt)}</td>
     <td class="nowrap">
-      <button class="btn sm primary" data-act="approve" data-type="${t.type}" data-id="${t.id}">Set Processing</button>
+      <button class="btn sm primary" data-act="approve" data-type="${t.type}" data-id="${t.id}">Approve</button>
       <button class="btn sm danger" data-act="reject" data-type="${t.type}" data-id="${t.id}">Reject</button>
       <button class="btn sm ghost" data-act="cancel" data-type="${t.type}" data-id="${t.id}">Cancel</button>
     </td></tr>`;
@@ -158,12 +159,12 @@ async function handleReq({ act, type, id }) {
     if (reason === null) return;
     reason = reason || undefined;
   } else if (!(await confirmDialog(type === 'deposit'
-    ? 'Set this deposit to Processing and credit the amount to the user\'s balance?'
-    : 'Set this withdrawal to Processing and release the payout?', { title: 'Set Processing', confirmText: 'Set Processing' }))) {
+    ? 'Approve this deposit and credit the amount to the user\'s balance? It will show as Successful to the user.'
+    : 'Approve this withdrawal and release the payout? It will show as Successful to the user.', { title: 'Approve', confirmText: 'Approve' }))) {
     return;
   }
   const path = type === 'deposit' ? `/admin/deposits/${id}/${act}` : `/admin/withdrawals/${id}/${act}`;
-  try { await api(path, { method: 'POST', body: { reason } }); toast(act === 'approve' ? `${type} set to Processing` : `${type} ${act}${act === 'cancel' ? 'led' : 'd'}`); pollBadges(); renderers.requests(); } catch { /* */ }
+  try { await api(path, { method: 'POST', body: { reason } }); toast(act === 'approve' ? `${type} approved — shows as Successful` : `${type} ${act}${act === 'cancel' ? 'led' : 'd'}`); pollBadges(); renderers.requests(); } catch { /* */ }
 }
 
 /* ---------------- transaction detail (admin, editable) ---------------- */
@@ -281,7 +282,7 @@ renderers.users = async () => {
     <div class="card">
       <div class="row wrap" style="align-items:center">
         <input class="input" id="u-search" placeholder="Search name or email…" style="max-width:280px" />
-        <select class="input" id="u-status" style="max-width:170px"><option value="">All statuses</option><option value="pending">Pending</option><option value="active">Active</option><option value="suspended">Suspended</option></select>
+        <select class="input" id="u-status" style="max-width:170px"><option value="">All statuses</option><option value="pending">Pending</option><option value="active">Active</option><option value="frozen">Frozen</option><option value="suspended">Suspended</option></select>
       </div>
       <div class="table-wrap mt-2"><table><thead><tr><th>User</th><th>Balance</th><th>Invested</th><th>ROI</th><th>KYC</th><th>Status</th><th>Joined</th><th></th></tr></thead>
       <tbody id="u-body"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody></table></div>
@@ -315,7 +316,7 @@ async function openUser(id) {
   const ta = d.tradingAccount || {};
   const robot = ta.robot;
   box.innerHTML = `
-    <div class="between"><h3>${p.name}</h3><span class="tag ${p.status === 'suspended' ? 'suspended' : p.status}">${p.status === 'suspended' ? 'frozen' : p.status}</span></div>
+    <div class="between"><h3>${p.name}</h3><span class="tag ${p.status}">${p.status}</span></div>
     <div class="faint" style="font-size:12px">${p.email} · joined ${fmtDay(p.createdAt)} · ref ${p.referralCode}</div>
     <div class="grid cols-2 mt-2" style="gap:8px">
       <div class="kv"><span class="k">Balance</span><span class="mono">${C(p.balance)}</span></div>
@@ -327,9 +328,12 @@ async function openUser(id) {
     </div>
     <div class="row wrap mt-2" style="gap:8px">
       ${p.status === 'pending' ? '<button class="btn sm primary" id="u-approve">Approve account</button>' : ''}
-      ${p.role === 'admin' ? '' : p.status === 'suspended'
-        ? '<button class="btn sm primary" id="u-unfreeze">Unfreeze account</button>'
-        : '<button class="btn sm danger" id="u-freeze">Freeze account</button>'}
+      ${p.role === 'admin' || p.status === 'pending' ? '' : `
+        ${p.status === 'frozen' ? '<button class="btn sm primary" id="u-unfreeze">Unfreeze account</button>' : ''}
+        ${p.status === 'suspended' ? '<button class="btn sm primary" id="u-unsuspend">Unsuspend account</button>' : ''}
+        ${p.status === 'active' ? '<button class="btn sm danger" id="u-freeze">Freeze account</button>' : ''}
+        ${p.status !== 'suspended' ? '<button class="btn sm danger" id="u-suspend">Suspend account</button>' : ''}
+        <button class="btn sm ghost" id="u-support">💬 Support chat</button>`}
       ${p.role === 'admin' ? '' : '<button class="btn sm danger" id="u-delete">Delete account</button>'}
     </div>
 
@@ -351,7 +355,7 @@ async function openUser(id) {
         </div>
         <div class="row">
           <div class="field" style="flex:1"><label>Account type</label><select class="input" name="accountType">${cfg.accountTypes.map((c) => `<option ${c === p.accountType ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
-          <div class="field" style="flex:1"><label>Status</label><select class="input" name="status">${['pending', 'active', 'suspended'].map((s) => `<option ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          <div class="field" style="flex:1"><label>Status</label><select class="input" name="status">${['pending', 'active', 'frozen', 'suspended'].map((s) => `<option ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
         </div>
         <div class="row">
           <div class="field" style="flex:1"><label>Role</label><select class="input" name="role">${['user', 'admin'].map((s) => `<option ${s === p.role ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
@@ -463,13 +467,22 @@ async function openUser(id) {
     try { await api(`/admin/users/${id}/approve`, { method: 'POST' }); toast('Approved'); reload(); } catch { /* */ }
   });
   box.querySelector('#u-freeze')?.addEventListener('click', async () => {
-    const reason = await promptDialog('The user will be signed out, cannot trade or withdraw, and any running robot is stopped.', { title: 'Freeze account', placeholder: 'Reason (optional)' });
+    const reason = await promptDialog('The user can still sign in and view their account, but cannot transfer, trade or change anything. A frozen notice shows next to their balance. Any running robot is stopped.', { title: 'Freeze account', placeholder: 'Reason (optional)' });
     if (reason === null) return;
     try { await api(`/admin/users/${id}/freeze`, { method: 'POST', body: { reason: reason || undefined } }); toast('Account frozen'); reload(); } catch { /* */ }
   });
   box.querySelector('#u-unfreeze')?.addEventListener('click', async () => {
     try { await api(`/admin/users/${id}/unfreeze`, { method: 'POST' }); toast('Account unfrozen'); reload(); } catch { /* */ }
   });
+  box.querySelector('#u-suspend')?.addEventListener('click', async () => {
+    const reason = await promptDialog('The user is locked out of their account. They only see a notice with the support email and a message box to reach support. Any running robot is stopped.', { title: 'Suspend account', placeholder: 'Reason (optional)' });
+    if (reason === null) return;
+    try { await api(`/admin/users/${id}/suspend`, { method: 'POST', body: { reason: reason || undefined } }); toast('Account suspended'); reload(); } catch { /* */ }
+  });
+  box.querySelector('#u-unsuspend')?.addEventListener('click', async () => {
+    try { await api(`/admin/users/${id}/unsuspend`, { method: 'POST' }); toast('Account unsuspended — full access restored'); reload(); } catch { /* */ }
+  });
+  box.querySelector('#u-support')?.addEventListener('click', () => { m.close(); active === 'support' ? openSupportThread(id) : (go('support'), setTimeout(() => openSupportThread(id), 60)); });
   box.querySelector('#u-delete')?.addEventListener('click', async () => {
     if (!(await confirmDialog(`Permanently delete ${p.email}? This removes their balance, transactions, trades, robot, wallets and documents. This cannot be undone.`, { title: 'Delete account', confirmText: 'Delete permanently', danger: true }))) return;
     try { await api(`/admin/users/${id}`, { method: 'DELETE' }); toast('Account deleted'); m.close(); renderers.users(); pollBadges(); } catch { /* */ }
@@ -916,6 +929,40 @@ renderers.testimonials = async () => {
 };
 
 /* ---------------- BROADCAST ---------------- */
+/* ---------------- SUPPORT INBOX ---------------- */
+async function openSupportThread(userId) {
+  const box = el('div');
+  box.innerHTML = '<div class="between"><h3 id="st-title">Support chat</h3><span id="st-tag"></span></div><div class="faint" id="st-sub" style="font-size:12px"></div><div id="st-chat" class="mt-2"></div>';
+  const m = modal(box);
+  mountSupportChat(box.querySelector('#st-chat'), {
+    admin: true, userId, placeholder: 'Write your reply to the user…',
+    onLoad: (d) => {
+      box.querySelector('#st-title').textContent = d.user.name;
+      box.querySelector('#st-sub').textContent = d.user.email;
+      box.querySelector('#st-tag').innerHTML = `<span class="tag ${d.user.status}">${d.user.status}</span>`;
+    },
+  });
+  const done = () => { pollBadges(); if (active === 'support') renderers.support(); };
+  box.closest('.modal-backdrop')?.addEventListener('click', (e) => { if (e.target.classList.contains('modal-backdrop')) done(); });
+  return m;
+}
+renderers.support = async () => {
+  const v = $('#view-support');
+  v.innerHTML = head('Support Inbox', 'Messages from users — especially suspended accounts asking for help. Open one to read screenshots and reply.') + '<div class="card"><div class="empty">Loading…</div></div>';
+  let data;
+  try { data = await api('/admin/support', { silent: true }); } catch { return; }
+  const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  v.innerHTML = head('Support Inbox', 'Messages from users — especially suspended accounts asking for help. Open one to read screenshots and reply.') + `
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>User</th><th>Status</th><th>Last message</th><th>When</th><th></th></tr></thead><tbody>
+    ${data.threads.length ? data.threads.map((t) => `<tr class="sc-inbox-row" data-uid="${t.userId}">
+      <td><b>${esc(t.name)}</b><div class="faint" style="font-size:11px">${esc(t.email)}</div></td>
+      <td><span class="tag ${t.status}">${t.status}</span></td>
+      <td>${t.unread ? `<span class="pill warn" style="margin-right:6px">${t.unread} new</span>` : ''}<span class="faint">${t.lastSender === 'admin' ? 'You: ' : ''}</span>${esc(t.lastMessage)}</td>
+      <td class="faint nowrap">${timeAgo(t.lastAt)}</td><td><button class="btn sm ghost">Open</button></td></tr>`).join('') : '<tr><td colspan="5" class="empty">No support messages yet</td></tr>'}
+    </tbody></table></div></div>`;
+  v.querySelectorAll('[data-uid]').forEach((r) => r.addEventListener('click', () => openSupportThread(r.dataset.uid)));
+};
+
 renderers.broadcast = async () => {
   const v = $('#view-broadcast');
   v.innerHTML = `${head('Announcements', 'Send an in-app notification to every user, or one user.')}

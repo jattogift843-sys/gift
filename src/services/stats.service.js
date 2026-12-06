@@ -10,6 +10,7 @@ export async function platformStats() {
     db.robots.all(),
     db.kyc.all(),
   ]);
+  const supportUnread = await db.supportMessages.count({ sender: 'user', readByAdmin: false });
 
   const sum = (rows, pred) => money(rows.filter(pred).reduce((a, t) => a + t.amount, 0));
 
@@ -18,6 +19,7 @@ export async function platformStats() {
       total: users.filter((u) => u.role === 'user').length,
       active: users.filter((u) => u.role === 'user' && u.status === 'active').length,
       pending: users.filter((u) => u.status === 'pending').length,
+      frozen: users.filter((u) => u.status === 'frozen').length,
       suspended: users.filter((u) => u.status === 'suspended').length,
       admins: users.filter((u) => u.role === 'admin').length,
     },
@@ -52,6 +54,7 @@ export async function platformStats() {
       withdrawals: txs.filter((t) => t.type === 'withdrawal' && t.status === 'pending').length,
       users: users.filter((u) => u.status === 'pending').length,
       kyc: kycRows.filter((k) => k.status === 'pending').length,
+      support: supportUnread,
     },
   };
 }

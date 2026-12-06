@@ -1,6 +1,6 @@
 import {
   api, store, toast, $, $$, el, requireAuth, logout, modal, confirmDialog,
-  fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo,
+  fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat,
 } from '/assets/js/core.js';
 
 const state = {
@@ -69,7 +69,10 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
   if (!user) return;
   state.user = user;
   state.currency = user.currency || 'USD';
+  // suspended accounts get nothing but the support screen
+  if (user.status === 'suspended') { showLockout(user); return; }
   paintIdentity();
+  applyAccountState();
   $('#balance').textContent = C(user.balance ?? 0);
 
   const toggleSidebar = (force) => {
@@ -100,6 +103,59 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
   window.addEventListener('focus', refresh);
 })();
 
+/* ---- frozen (read-only) / suspended (support only) ---- */
+let bootStatus = null;
+function applyAccountState() {
+  const st = state.user?.status;
+  if (bootStatus === null) bootStatus = st;
+  // an admin froze / suspended / restored this account while the page was open → rebuild the page for the new state
+  else if (st && st !== bootStatus) { location.reload(); return; }
+  const frozen = st === 'frozen';
+  document.body.classList.toggle('is-frozen', frozen);
+  $('#acct-flag').innerHTML = frozen ? '<span class="pill frozen">❄ Account frozen — view only</span>' : '';
+  const bar = $('#frozen-bar');
+  if (!frozen) { bar?.remove(); return; }
+  if (bar) return;
+  $('#dash-hero').insertAdjacentHTML('beforebegin', `<div class="notif-bar danger" id="frozen-bar"><span class="ico">❄</span><div><b>Your account is frozen.</b> You can look around your account, but you can't make transfers or any other changes.${state.user.frozenReason ? ` Reason: ${esc(state.user.frozenReason)}.` : ''} <a style="color:var(--brand);cursor:pointer" id="frozen-support">Contact support →</a></div></div>`);
+  $('#frozen-support').addEventListener('click', () => go('support'));
+}
+
+function showLockout(user) {
+  document.querySelector('.shell').style.display = 'none';
+  document.body.classList.add('is-locked');
+  document.getElementById('sidebar-backdrop')?.remove();
+  const wrap = el('div', { class: 'lockout' });
+  wrap.innerHTML = `
+    <div class="card lockout-card">
+      <div class="between">
+        <div class="row" style="align-items:center;gap:10px"><img src="/assets/img/logo.svg" alt="" width="30" height="30" /><b>Smart Market</b></div>
+        <button class="btn ghost sm" id="lo-out">Sign out</button>
+      </div>
+      <div class="lockout-ico mt-3">🔒</div>
+      <h1>Your account is suspended</h1>
+      <p class="muted">You can't access your account right now. Please contact support and they will assist you. Once the issue has been resolved and your account is unsuspended, you'll get full access to your account and everything in it again.</p>
+      ${user.frozenReason ? `<div class="notif-bar danger mt-2"><span class="ico">⚠️</span><div><b>Reason:</b> ${esc(user.frozenReason)}</div></div>` : ''}
+      <div class="kv mt-2"><span class="k">Support email</span><span id="lo-mail" class="faint">—</span></div>
+      <h3 class="mt-3">Message support</h3>
+      <p class="faint" style="font-size:13px">Write to support below and attach screenshots if they help. Support will reply right here.</p>
+      <div id="lo-chat" class="mt-2"></div>
+    </div>`;
+  document.body.append(wrap);
+  $('#lo-out').addEventListener('click', logout);
+  mountSupportChat($('#lo-chat'), {
+    onLoad: (d) => {
+      if (d.supportEmail) $('#lo-mail').innerHTML = `<a href="mailto:${esc(d.supportEmail)}" style="color:var(--brand)">${esc(d.supportEmail)}</a>`;
+    },
+  });
+  // the moment an admin unsuspends the account, open the full dashboard
+  setInterval(async () => {
+    try {
+      const me = await api('/auth/me', { silent: true });
+      if (me?.user?.status !== 'suspended') location.reload();
+    } catch { /* */ }
+  }, 10000);
+}
+
 function paintIdentity() {
   const u = state.user;
   $('#uname').textContent = u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email;
@@ -111,7 +167,7 @@ async function refresh() {
   try {
     // keep the account record (name, balance, currency) current
     const me = await api('/auth/me', { silent: true });
-    if (me?.user) { state.user = { ...state.user, ...me.user }; state.currency = me.user.currency || state.currency; paintIdentity(); }
+    if (me?.user) { state.user = { ...state.user, ...me.user }; state.currency = me.user.currency || state.currency; paintIdentity(); applyAccountState(); }
 
     const d = await api('/me/dashboard', { silent: true });
     state.dashboard = d;
@@ -286,13 +342,13 @@ function txSign(t) {
 }
 /**
  * Status shown to the user. Deposits and withdrawals only ever read as
- * "Pending" (submitted) or "Processing" (settled) — plus Rejected / Cancelled
+ * "Pending" (submitted) or "Successful" (approved by the admin) — plus Rejected / Cancelled
  * if that happens. All other transaction types keep their real status.
  */
 function userStatus(t) {
   if (t.type === 'deposit' || t.type === 'withdrawal') {
     if (t.status === 'pending') return 'pending';
-    if (t.status === 'approved' || t.status === 'completed') return 'processing';
+    if (t.status === 'approved' || t.status === 'completed') return 'successful';
     return t.status; // rejected / cancelled
   }
   return t.status;
@@ -861,14 +917,14 @@ async function openPosition() {
 /* ---- DEPOSIT ---- */
 renderers.deposit = async () => {
   const v = $('#view-deposit');
-  v.innerHTML = head('Deposit funds', 'Submit your deposit below. It shows as Pending, then Processing once received.') + '<div class="empty">Loading…</div>';
+  v.innerHTML = head('Deposit funds', 'Submit your deposit below. It shows as Pending, then Successful once approved.') + '<div class="empty">Loading…</div>';
   let info;
   try { info = await api('/wallet/info', { silent: true }); } catch { return; }
   const crypto = info.cryptoMethods || [];
   const bank = info.bankDeposit || {};
   v.innerHTML = `
-    ${head('Deposit funds', 'Submit your deposit below. It shows as Pending, then Processing once received.')}
-    <div class="notif-bar warning"><span class="ico">⏳</span><div>Your deposit will show as <b>Pending</b> until it is <b>Processing</b>. Referral bonuses pay out on your first processed deposit.</div></div>
+    ${head('Deposit funds', 'Submit your deposit below. It shows as Pending, then Successful once approved.')}
+    <div class="notif-bar warning"><span class="ico">⏳</span><div>Your deposit will show as <b>Pending</b> until it is <b>Successful</b>. Referral bonuses pay out on your first successful deposit.</div></div>
     <div class="tabs" id="dep-tabs">
       <button class="active" data-tab="crypto">Crypto</button>
       ${bank.enabled ? '<button data-tab="bank">Bank transfer</button>' : ''}
@@ -987,7 +1043,7 @@ renderers.withdraw = async () => {
   const limitLine = `Minimum ${C(info.minWithdrawal)}${info.maxWithdrawal ? ` · Maximum ${C(info.maxWithdrawal)} per request` : ''} · ${info.withdrawalFeePercent}% processing fee`;
 
   v.innerHTML = `
-    ${head('Withdraw funds', `${limitLine} · shows as Pending, then Processing.`)}
+    ${head('Withdraw funds', `${limitLine} · shows as Pending, then Successful.`)}
     ${!kycOk ? `<div class="notif-bar danger"><span class="ico">⚠️</span><div>Identity verification is required before withdrawing. <a style="color:var(--brand);cursor:pointer" data-goto="verification">Verify now →</a></div></div>` : ''}
     <div class="grid cols-2">
       <div class="card">
@@ -1050,7 +1106,7 @@ renderers.withdraw = async () => {
       <div class="card"><h3>How withdrawals work</h3>
         <ol class="muted mt-2" style="padding-left:18px;display:grid;gap:8px;font-size:13px">
           <li>Submit a request — the amount is <b>reserved</b> from your balance immediately and shows as <b>Pending</b>.</li>
-          <li>Once it moves to <b>Processing</b>, your payout is on the way, minus the ${info.withdrawalFeePercent}% fee.</li>
+          <li>Once it shows <b>Successful</b>, your payout is on the way, minus the ${info.withdrawalFeePercent}% fee.</li>
           <li>Bank transfers go via SWIFT/wire and can take 1–5 business days to land, depending on the country.</li>
           <li>If a request is rejected or cancelled, the full amount is <b>refunded</b> to your balance.</li>
         </ol>
@@ -1247,6 +1303,22 @@ renderers.notifications = async () => {
   v.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     try { await api(`/me/notifications/${b.dataset.del}`, { method: 'DELETE' }); await refresh(); renderers.notifications(); } catch { /* */ }
   }));
+};
+
+/* ---- SUPPORT ---- */
+renderers.support = () => {
+  const v = $('#view-support');
+  v.innerHTML = `
+    ${head('Support', 'Message our team. Attach screenshots if it helps — replies show up here and in your notifications.')}
+    <div class="card">
+      <div class="kv"><span class="k">Support email</span><span id="sp-mail" class="faint">—</span></div>
+      <div id="sp-chat" class="mt-2"></div>
+    </div>`;
+  mountSupportChat($('#sp-chat'), {
+    onLoad: (d) => {
+      if (d.supportEmail && $('#sp-mail')) $('#sp-mail').innerHTML = `<a href="mailto:${esc(d.supportEmail)}" style="color:var(--brand)">${esc(d.supportEmail)}</a>`;
+    },
+  });
 };
 
 /* ---- REFERRALS ---- */

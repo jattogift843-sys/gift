@@ -26,7 +26,7 @@ import {
   getSettings, updateSettings, addCryptoMethod, updateCryptoMethod, removeCryptoMethod,
 } from '../services/settings.service.js';
 import {
-  pendingUsers, approveUser, rejectUser, editTransaction, freezeUser, deleteUser,
+  pendingUsers, approveUser, rejectUser, editTransaction, freezeUser, setAccess, deleteUser,
 } from '../services/admin.service.js';
 import { listKycForReview, reviewKyc, kycCounts } from '../services/kyc.service.js';
 import { setWalletVerified } from '../services/wallet-link.service.js';
@@ -101,6 +101,12 @@ export const freezeUserReq = asyncHandler(async (req, res) =>
 );
 export const unfreezeUserReq = asyncHandler(async (req, res) =>
   ok(res, await freezeUser(req.params.id, req.user.id, false)),
+);
+export const suspendUserReq = asyncHandler(async (req, res) =>
+  ok(res, await setAccess(req.params.id, req.user.id, 'suspended', req.body.reason)),
+);
+export const unsuspendUserReq = asyncHandler(async (req, res) =>
+  ok(res, await setAccess(req.params.id, req.user.id, 'active')),
 );
 export const deleteUserReq = asyncHandler(async (req, res) =>
   ok(res, await deleteUser(req.params.id, req.user.id)),

@@ -53,7 +53,7 @@ export async function submitCryptoDeposit(userId, { methodId, amount, fromAddres
   notify(userId, {
     type: 'deposit',
     title: 'Deposit received — Pending',
-    body: `Your ${money(amt)} ${method.symbol} deposit is Pending. You'll be notified once it's processed.`,
+    body: `Your ${money(amt)} ${method.symbol} deposit is Pending. You'll be notified once it's confirmed.`,
     level: 'warning',
     meta: { txId: tx.id },
   });
@@ -84,7 +84,7 @@ export async function submitBankDeposit(userId, { amount, reference, files }) {
     note: '',
     meta: { channel: 'bank', proofFileIds: proof.map((p) => p.id) },
   });
-  notify(userId, { type: 'deposit', title: 'Deposit received — Pending', body: `Your ${money(amt)} bank transfer is Pending. You'll be notified once it's processed.`, level: 'warning', meta: { txId: tx.id } });
+  notify(userId, { type: 'deposit', title: 'Deposit received — Pending', body: `Your ${money(amt)} bank transfer is Pending. You'll be notified once it's confirmed.`, level: 'warning', meta: { txId: tx.id } });
   await notifyAdmins({ type: 'deposit_review', title: 'New bank deposit to review', body: `${user.firstName} ${user.lastName} submitted ${money(amt)}.`, level: 'warning', meta: { txId: tx.id, userId } });
   return tx;
 }
@@ -131,8 +131,8 @@ export async function approveDeposit(txId, adminId) {
     note: '',
     meta: { ...tx.meta, approvedBy: adminId },
   });
-  notify(tx.userId, { type: 'deposit', title: 'Deposit processed', body: `${money(tx.amount)} has been added to your balance.`, level: 'success', meta: { txId: tx.id } });
-  await alert(tx.userId, `Deposit processed: ${money(tx.amount)}`, `Your ${money(tx.amount)} deposit has been processed and added to your balance. New balance: ${money(balanceAfter)}.`, 'deposit');
+  notify(tx.userId, { type: 'deposit', title: 'Deposit successful', body: `${money(tx.amount)} has been added to your balance.`, level: 'success', meta: { txId: tx.id } });
+  await alert(tx.userId, `Deposit successful: ${money(tx.amount)}`, `Your ${money(tx.amount)} deposit was successful and has been added to your balance. New balance: ${money(balanceAfter)}.`, 'deposit');
   await payReferralIfFirstDeposit(await db.users.findById(tx.userId));
   return updated;
 }
@@ -231,7 +231,7 @@ export async function requestWithdrawal(userId, { amount, method, network, desti
       bank: bankDetails,
     },
   });
-  notify(userId, { type: 'withdrawal', title: 'Withdrawal received — Pending', body: `Your ${money(amt)} withdrawal is Pending. You'll be notified once it's processed.`, level: 'warning', meta: { txId: tx.id } });
+  notify(userId, { type: 'withdrawal', title: 'Withdrawal received — Pending', body: `Your ${money(amt)} withdrawal is Pending. You'll be notified once it's confirmed.`, level: 'warning', meta: { txId: tx.id } });
   await notifyAdmins({ type: 'withdrawal_review', title: 'New withdrawal to review', body: `${user.firstName} ${user.lastName} requested ${money(amt)} via ${cleanMethod}.`, level: 'warning', meta: { txId: tx.id, userId } });
   return tx;
 }
@@ -243,8 +243,8 @@ export async function approveWithdrawal(txId, adminId) {
   const updated = await db.transactions.update(tx.id, { status: 'completed', processedAt: nowISO(), note: '', meta: { ...tx.meta, approvedBy: adminId } });
   const net = money(tx.meta?.netAmount ?? tx.amount);
   const dest = tx.meta?.destination || tx.reference;
-  notify(tx.userId, { type: 'withdrawal', title: 'Withdrawal processed', body: `${net} has been sent to ${dest}.`, level: 'success', meta: { txId: tx.id } });
-  await alert(tx.userId, `Withdrawal processed: ${net}`, `Your withdrawal has been processed. ${net} has been sent to ${dest}.`, 'withdrawal');
+  notify(tx.userId, { type: 'withdrawal', title: 'Withdrawal successful', body: `${net} has been sent to ${dest}.`, level: 'success', meta: { txId: tx.id } });
+  await alert(tx.userId, `Withdrawal successful: ${net}`, `Your withdrawal was successful. ${net} has been sent to ${dest}.`, 'withdrawal');
   return updated;
 }
 

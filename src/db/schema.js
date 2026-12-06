@@ -377,9 +377,27 @@ export const emails = pgTable('emails', {
   index('emails_user_idx').on(t.userId),
 ]);
 
+/* ------------------------------------------------------- support messages */
+/** One row per message in a user's support thread (the thread is keyed by the user). */
+export const supportMessages = pgTable('support_messages', {
+  seq: seq(),
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  sender: text('sender').notNull(), // 'user' | 'admin'
+  senderId: text('sender_id'),
+  body: text('body').default(''),
+  fileIds: jsonb('file_ids').notNull().default([]),
+  readByUser: boolean('read_by_user').notNull().default(false),
+  readByAdmin: boolean('read_by_admin').notNull().default(false),
+  createdAt: isoText('created_at').notNull(),
+  updatedAt: isoText('updated_at'),
+}, (t) => [
+  index('support_messages_user_idx').on(t.userId),
+]);
+
 /** name → table, for the generic store layer */
 export const tables = {
   users, plans, investments, transactions, trades, referrals, settings,
   notifications, popups, testimonials, kyc, wallets, files, loginEvents,
-  robots, emails,
+  robots, emails, supportMessages,
 };

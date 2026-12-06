@@ -219,7 +219,7 @@ tbody td { padding: 12px 14px; border-bottom: 1px solid var(--border); }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover { background: rgba(148, 163, 184, .05); }
 .tag { padding: 3px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 700; text-transform: capitalize; }
-.tag.active, .tag.completed, .tag.approved, .tag.paid, .tag.verified, .tag.open { background: rgba(31, 208, 138, .16); color: var(--up); }
+.tag.active, .tag.completed, .tag.successful, .tag.approved, .tag.paid, .tag.verified, .tag.open { background: rgba(31, 208, 138, .16); color: var(--up); }
 .tag.processing { background: rgba(18, 184, 255, .16); color: var(--brand-2); }
 .tag.pending, .tag.unverified { background: rgba(255, 176, 32, .16); color: var(--warn); }
 .tag.rejected, .tag.suspended, .tag.cancelled, .tag.closed { background: rgba(255, 90, 106, .16); color: var(--down); }
@@ -659,4 +659,40 @@ tbody tr:hover { background: rgba(148, 163, 184, .05); }
   .grid.cols-4, .grid.cols-3, .grid.cols-2 { grid-template-columns: 1fr; }
   .hero h1 { font-size: 1.6rem; }
   .brand { gap: 6px; font-size: 12px; }
+}
+
+/* ---------- account restrictions: frozen (read-only) / suspended (support only) ---------- */
+.tag.frozen { background: rgba(18, 184, 255, .16); color: var(--brand-2); }
+.pill.frozen { color: var(--brand-2); border-color: rgba(18, 184, 255, .45); background: rgba(18, 184, 255, .1); font-weight: 700; }
+#acct-flag:empty { display: none; }
+#acct-flag { margin-top: 4px; }
+body.is-frozen .frozen-hide { display: none !important; }
+
+body.is-locked .tst-pop { display: none !important; }
+.lockout { min-height: 100vh; min-height: 100dvh; display: grid; place-items: start center; padding: 24px 14px; }
+.lockout-card { width: min(640px, 100%); }
+.lockout-ico { font-size: 40px; line-height: 1; }
+.lockout-card h1 { font-size: 1.5rem; margin: 10px 0 6px; }
+
+/* support chat */
+.sc { display: flex; flex-direction: column; gap: 12px; }
+.sc-list {
+  display: flex; flex-direction: column; gap: 10px; max-height: 360px; min-height: 120px; overflow-y: auto;
+  padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(148, 163, 184, .04);
+}
+.sc-msg { max-width: 88%; padding: 9px 12px; border-radius: 12px; font-size: 13.5px; background: var(--bg-2); border: 1px solid var(--border); overflow-wrap: anywhere; }
+.sc-msg.mine { align-self: flex-end; background: rgba(0, 224, 164, .1); border-color: rgba(0, 224, 164, .3); }
+.sc-msg.theirs { align-self: flex-start; }
+.sc-who { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.sc-att { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.sc-img { display: block; max-width: 180px; max-height: 140px; border-radius: 8px; border: 1px solid var(--border); }
+.sc-doc { color: var(--brand); font-size: 12.5px; }
+.sc-form textarea { resize: vertical; min-height: 70px; }
+.sc-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sc-attach { cursor: pointer; }
+.sc-inbox-row { cursor: pointer; }
+@media (max-width: 760px) {
+  .sc-list { max-height: 50vh; }
+  .sc-msg { max-width: 94%; }
+  .sc-img { max-width: 140px; }
 }

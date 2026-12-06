@@ -9,7 +9,7 @@ const PUBLIC_FIELDS = [
   'accountType', 'country', 'phone', 'dateOfBirth', 'addressLine1', 'addressLine2',
   'city', 'stateProvince', 'postalCode', 'referralCode', 'referredBy', 'kycStatus',
   'twoFactorEnabled', 'avatarFileId', 'securityQuestion', 'createdAt', 'approvedAt',
-  'lastLoginAt',
+  'lastLoginAt', 'frozenReason',
 ];
 
 export function toPublicUser(user) {
@@ -100,7 +100,7 @@ export async function adminUpdateUser(id, patch) {
     clean.currency = cur;
   }
   if (patch.accountType !== undefined) clean.accountType = patch.accountType;
-  if (patch.status !== undefined && ['pending', 'active', 'suspended'].includes(patch.status)) clean.status = patch.status;
+  if (patch.status !== undefined && ['pending', 'active', 'frozen', 'suspended'].includes(patch.status)) clean.status = patch.status;
   if (patch.role !== undefined && ['user', 'admin'].includes(patch.role)) clean.role = patch.role;
   if (patch.kycStatus !== undefined && ['unverified', 'pending', 'verified', 'rejected'].includes(patch.kycStatus)) clean.kycStatus = patch.kycStatus;
   if (patch.twoFactorEnabled !== undefined) clean.twoFactorEnabled = Boolean(patch.twoFactorEnabled);
