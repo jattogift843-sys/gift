@@ -16,7 +16,8 @@ export function errorHandler(err, req, res, next) {
     ok: false,
     error: {
       code: isApp ? err.code : 'INTERNAL_ERROR',
-      message: err.message || 'Something went wrong',
+      // unexpected errors can carry SQL text and parameter values — keep those in the server log only
+      message: isApp || config.env !== 'production' ? (err.message || 'Something went wrong') : 'Something went wrong',
     },
   };
   res.status(status).json(body);
