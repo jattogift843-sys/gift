@@ -146,6 +146,13 @@ export async function deleteUser(id, adminId) {
 export async function editTransaction(txId, patch) {
   const tx = await db.transactions.findById(txId);
   if (!tx) throw notFound('Transaction not found');
+  // typing a new status here moves no money, so deposits and withdrawals must use their own buttons
+  if (['deposit', 'withdrawal'].includes(tx.type) && patch.status !== undefined && patch.status !== tx.status) {
+    throw badRequest('Use Approve, Reject or Cancel to change the status of a deposit or withdrawal.');
+  }
+  if (tx.type === 'withdrawal' && tx.status === 'pending' && patch.amount !== undefined && Number(patch.amount) !== Number(tx.amount)) {
+    throw badRequest('This amount is already held from the balance. Reject the withdrawal and ask for a new request.');
+  }
   const clean = {};
   for (const k of ['note', 'method', 'reference', 'status']) if (patch[k] !== undefined) clean[k] = patch[k];
   if (patch.amount !== undefined) {

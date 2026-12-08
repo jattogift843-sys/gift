@@ -1,4 +1,6 @@
-import { db } from '../db/store.js';
+import { and, eq } from 'drizzle-orm';
+import { db, orm } from '../db/store.js';
+import { transactions as txTable } from '../db/schema.js';
 import { assertPositiveNumber, assertString, money, nowISO } from '../utils/helpers.js';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
 import { applyBalanceChange, createTransaction, mutateBalance } from './ledger.service.js';
@@ -15,6 +17,28 @@ const notifyAdmins = async (payload) => {
 const alert = async (userId, subject, body, category) => {
   if ((await getSettings()).emailAlertsEnabled) sendEmail({ userId, subject, body, category }).catch(() => {});
 };
+
+/**
+ * Takes a pending request for processing. The status changes only if it is still pending, in one step, so a second
+ * click (or a second admin) can never credit, refund or pay the same request again.
+ */
+async function claimPending(txId, status, label) {
+  const [claimed] = await orm.update(txTable)
+    .set({ status, processedAt: nowISO(), updatedAt: nowISO() })
+    .where(and(eq(txTable.id, txId), eq(txTable.status, 'pending')))
+    .returning();
+  if (!claimed) throw badRequest(`This ${label} is not pending`);
+}
+
+/** Moves the money for a claimed request; if that fails the request goes back to pending. */
+async function moveClaimed(tx) {
+  try {
+    return await mutateBalance(tx.userId, tx.amount);
+  } catch (err) {
+    await db.transactions.update(tx.id, { status: 'pending', processedAt: null });
+    throw err;
+  }
+}
 
 /* ============================ DEPOSITS ============================ */
 
@@ -122,11 +146,10 @@ export async function approveDeposit(txId, adminId) {
   const tx = await db.transactions.findById(txId);
   if (!tx || tx.type !== 'deposit') throw notFound('Deposit request not found');
   if (tx.status !== 'pending') throw badRequest('This deposit is not pending');
+  await claimPending(tx.id, 'completed', 'deposit');
   // settle the same row in place — no duplicate transaction
-  const balanceAfter = await mutateBalance(tx.userId, tx.amount);
+  const balanceAfter = await moveClaimed(tx);
   const updated = await db.transactions.update(tx.id, {
-    status: 'completed',
-    processedAt: nowISO(),
     balanceAfter,
     note: '',
     meta: { ...tx.meta, approvedBy: adminId },
@@ -151,7 +174,8 @@ async function closeDepositRequest(txId, actorId, status, reason) {
   if (!tx || tx.type !== 'deposit') throw notFound('Deposit request not found');
   if (tx.status !== 'pending') throw badRequest('This deposit is not pending');
   const note = reason ? String(reason).slice(0, 200) : '';
-  const updated = await db.transactions.update(tx.id, { status, processedAt: nowISO(), note, meta: { ...tx.meta, closedBy: actorId } });
+  await claimPending(tx.id, status, 'deposit');
+  const updated = await db.transactions.update(tx.id, { note, meta: { ...tx.meta, closedBy: actorId } });
   notify(tx.userId, {
     type: 'deposit',
     title: `Deposit ${status}`,
@@ -240,7 +264,8 @@ export async function approveWithdrawal(txId, adminId) {
   const tx = await db.transactions.findById(txId);
   if (!tx || tx.type !== 'withdrawal') throw notFound('Withdrawal request not found');
   if (tx.status !== 'pending') throw badRequest('This withdrawal is not pending');
-  const updated = await db.transactions.update(tx.id, { status: 'completed', processedAt: nowISO(), note: '', meta: { ...tx.meta, approvedBy: adminId } });
+  await claimPending(tx.id, 'completed', 'withdrawal');
+  const updated = await db.transactions.update(tx.id, { note: '', meta: { ...tx.meta, approvedBy: adminId } });
   const net = money(tx.meta?.netAmount ?? tx.amount);
   const dest = tx.meta?.destination || tx.reference;
   notify(tx.userId, { type: 'withdrawal', title: 'Withdrawal successful', body: `${net} has been sent to ${dest}.`, level: 'success', meta: { txId: tx.id } });
@@ -261,11 +286,12 @@ async function refundWithdrawal(txId, actorId, status, reason) {
   const tx = await db.transactions.findById(txId);
   if (!tx || tx.type !== 'withdrawal') throw notFound('Withdrawal request not found');
   if (tx.status !== 'pending') throw badRequest('This withdrawal is not pending');
+  await claimPending(tx.id, status, 'withdrawal');
   // refund the reserved amount by settling the same row in place
-  const balanceAfter = await mutateBalance(tx.userId, tx.amount);
+  const balanceAfter = await moveClaimed(tx);
   const note = reason ? String(reason).slice(0, 200) : '';
   const updated = await db.transactions.update(tx.id, {
-    status, processedAt: nowISO(), balanceAfter, note,
+    balanceAfter, note,
     meta: { ...tx.meta, closedBy: actorId, refunded: true },
   });
   notify(tx.userId, { type: 'withdrawal', title: `Withdrawal ${status}`, body: `Your ${money(tx.amount)} withdrawal was ${status} and returned to your balance.${note ? ` Reason: ${note}` : ''}`, level: status === 'rejected' ? 'danger' : 'warning', meta: { txId: tx.id } });

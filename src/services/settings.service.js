@@ -1,5 +1,6 @@
 import { db } from '../db/store.js';
 import { newId, nowISO } from '../utils/helpers.js';
+import { badRequest } from '../utils/errors.js';
 import {
   COUNTRIES,
   CURRENCIES,
@@ -98,6 +99,11 @@ export async function updateSettings(patch) {
   await getSettings();
   const clean = {};
   for (const key of EDITABLE) if (patch[key] !== undefined) clean[key] = patch[key];
+  if (clean.baseCurrency !== undefined) {
+    clean.baseCurrency = String(clean.baseCurrency).trim().toUpperCase();
+    // an unknown code would stop every money figure in the app from displaying
+    if (!CURRENCIES.some((c) => c.code === clean.baseCurrency)) throw badRequest('Enter a real 3-letter currency code, for example USD or NGN.');
+  }
   const row = await db.settings.update(SETTINGS_ID, clean);
   invalidateSettingsCache();
   return row;

@@ -1,8 +1,30 @@
 import {
-  api, toast, $, $$, el, requireAuth, logout, modal, confirmDialog, promptDialog,
+  api as rawApi, toast, $, $$, el, requireAuth, logout, modal, confirmDialog, promptDialog,
   fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat,
-  store, peek, prefetch, keepViewFresh, withLoading,
+  store, peek as rawPeek, prefetch, keepViewFresh, withLoading,
 } from '/assets/js/core.js';
+
+/*
+ * Much of what the server sends here was typed by members (names, notes, addresses, file names). It is made
+ * harmless as it arrives, so it can only ever be shown as text, never run as part of the admin page.
+ */
+const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function safe(x) {
+  if (typeof x === 'string') return x.replace(/[&<>"']/g, (c) => ENTITIES[c]);
+  if (Array.isArray(x)) return x.map(safe);
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, safe(v)]));
+  return x;
+}
+const saving = new Set();
+function api(path, opts = {}) {
+  if (!opts.method || opts.method === 'GET') return rawApi(path, opts).then(safe);
+  // a second click while the first is still being saved is ignored
+  const key = `${opts.method} ${path} ${JSON.stringify(opts.body || {})}`;
+  if (saving.has(key)) return new Promise(() => {});
+  saving.add(key);
+  return rawApi(path, opts).finally(() => saving.delete(key));
+}
+const peek = (path) => safe(rawPeek(path));
 
 const state = { admin: null, base: 'USD', cfg: null, quotes: [] };
 const C = (n) => fmtMoney(n, state.base);
@@ -13,7 +35,7 @@ let viewGuard = null;
 (async function boot() {
   await null; // let the rest of this file load before anything is drawn
   // draw straight away from what was last on screen; the server confirms behind it
-  const remembered = store.token ? peek('/auth/me')?.user : null;
+  const remembered = store.token ? rawPeek('/auth/me')?.user : null;
   const quick = remembered?.role === 'admin';
   if (quick) start(remembered);
   else if (store.token) ['/admin/stats', '/admin/activity', '/config', '/admin/settings'].forEach((p) => api(p, { silent: true, fresh: true }).catch(() => {}));
@@ -109,12 +131,17 @@ const head = (t, s) => `<div class="page-head"><h1>${t}</h1>${s ? `<p class="mut
 const stat = (l, v, sub = '', cls = '') => `<div class="card stat"><div class="label">${l}</div><div class="value ${cls}">${v}</div>${sub ? `<div class="sub muted">${sub}</div>` : ''}</div>`;
 const renderers = {};
 
+function loadFailed(view, retry) {
+  view.innerHTML = '<div class="card"><div class="empty">This page could not load. <button class="btn sm primary" type="button">Try again</button></div></div>';
+  view.querySelector('button').addEventListener('click', retry);
+}
+
 /* ---------------- OVERVIEW ---------------- */
 renderers.overview = async () => {
   const v = $('#view-overview');
   v.innerHTML = head('Platform overview') + '<div class="empty">Loading…</div>';
   let s; let act;
-  try { [s, act] = await Promise.all([api('/admin/stats', { silent: true }), api('/admin/activity', { silent: true })]); } catch { return; }
+  try { [s, act] = await Promise.all([api('/admin/stats', { silent: true }), api('/admin/activity', { silent: true })]); } catch { return loadFailed(v, renderers.overview); }
   v.innerHTML = `
     ${head('Platform overview', 'Live snapshot of the whole book.')}
     <div class="grid cols-4">
@@ -151,7 +178,7 @@ renderers.overview = async () => {
 renderers.approvals = async () => {
   const v = $('#view-approvals');
   v.innerHTML = head('Pending accounts', 'New registrations cannot sign in until you approve them.') + '<div class="empty">Loading…</div>';
-  let rows; try { rows = await api('/admin/users/pending', { silent: true }); } catch { return; }
+  let rows; try { rows = await api('/admin/users/pending', { silent: true }); } catch { return loadFailed(v, renderers.approvals); }
   v.innerHTML = head('Pending accounts', 'New registrations cannot sign in until you approve them.') + `
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Country</th><th>Type</th><th>Currency</th><th>Registered</th><th>Action</th></tr></thead>
     <tbody>${rows.length ? rows.map((u) => `<tr>
@@ -173,7 +200,7 @@ renderers.approvals = async () => {
 renderers.requests = async () => {
   const v = $('#view-requests');
   v.innerHTML = head('Funding requests', 'Approve, reject or cancel deposits and withdrawals.') + '<div class="empty">Loading…</div>';
-  let rows; try { rows = await api('/admin/requests', { silent: true }); } catch { return; }
+  let rows; try { rows = await api('/admin/requests', { silent: true }); } catch { return loadFailed(v, renderers.requests); }
   v.innerHTML = head('Funding requests', 'Approve, reject or cancel deposits and withdrawals.') + `
     <div class="card"><div class="table-wrap"><table><thead><tr><th>User</th><th>Type</th><th>Amount</th><th>Method / destination</th><th>Requested</th><th>Actions</th></tr></thead>
     <tbody>${rows.length ? rows.map(reqRow).join('') : '<tr><td colspan="6" class="empty">No pending requests 🎉</td></tr>'}</tbody></table></div></div>`;
@@ -226,6 +253,8 @@ async function openTx(id, editable = false) {
     ['Account number', bank.accountNumber], ['SWIFT / routing', bank.swift], ['IBAN', bank.iban],
     ['Account currency', bank.currency], ['Bank address', bank.bankAddress], ['Reference', bank.reference],
   ].filter(([, x]) => x) : [];
+  const funding = ['deposit', 'withdrawal'].includes(t.type);
+  const held = t.type === 'withdrawal' && t.status === 'pending';
   const box = el('div');
   box.innerHTML = `<div class="between"><h3>Transaction</h3><span class="tag ${t.status}">${t.status}</span></div>
     <div class="mt-2">${rows.map(([k, x]) => `<div class="detail-row"><span class="dk">${k}</span><span class="dv mono">${x}</span></div>`).join('')}</div>
@@ -233,8 +262,8 @@ async function openTx(id, editable = false) {
     ${t.proofFiles?.length ? `<h4 class="mt-3" style="font-size:13px">Payment proof</h4><div class="mt-1">${t.proofFiles.map((f) => `<a class="file-chip" href="${f.url}" target="_blank">📎 ${f.originalName}</a>`).join('')}</div>` : ''}
     <h4 class="mt-3" style="font-size:13px">Edit transaction</h4>
     <form id="tx-edit" class="mt-1">
-      <div class="row"><div class="field" style="flex:1"><label>Amount</label><input class="input mono" name="amount" type="number" step="any" value="${t.amount}" /></div>
-      <div class="field" style="flex:1"><label>Status</label><select class="input" name="status">${['pending', 'approved', 'completed', 'rejected', 'cancelled'].map((s) => `<option ${s === t.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
+      <div class="row"><div class="field" style="flex:1"><label>Amount</label><input class="input mono" name="amount" type="number" step="any" value="${t.amount}" ${held ? 'disabled title="Already held from the balance"' : ''} /></div>
+      <div class="field" style="flex:1"><label>Status</label><select class="input" name="status" ${funding ? 'disabled title="Use Approve, Reject or Cancel"' : ''}>${['pending', 'approved', 'completed', 'rejected', 'cancelled'].map((s) => `<option ${s === t.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
       <div class="field"><label>Method</label><input class="input" name="method" value="${t.method || ''}" /></div>
       <div class="field"><label>Reference</label><input class="input" name="reference" value="${t.reference || ''}" /></div>
       <div class="field"><label>Note</label><input class="input" name="note" value="${t.note || ''}" /></div>
@@ -252,9 +281,13 @@ async function openTx(id, editable = false) {
       reason = await promptDialog(`This ${t.type} will be ${act === 'cancel' ? 'cancelled' : 'rejected'}.`, { title: `${act[0].toUpperCase()}${act.slice(1)} ${t.type}`, placeholder: 'Reason (optional)' });
       if (reason === null) return;
       reason = reason || undefined;
+    } else if (!(await confirmDialog(t.type === 'deposit'
+      ? 'Approve this deposit and credit the amount to the user\'s balance?'
+      : 'Approve this withdrawal and mark the payout as sent?', { title: 'Approve', confirmText: 'Approve' }))) {
+      return;
     }
     const path = t.type === 'deposit' ? `/admin/deposits/${t.id}/${act}` : `/admin/withdrawals/${t.id}/${act}`;
-    try { await api(path, { method: 'POST', body: { reason } }); toast(`${t.type} ${act}d`); m.close(); pollBadges(); renderers[active]?.(); } catch { /* */ }
+    try { await api(path, { method: 'POST', body: { reason } }); toast(`${t.type} ${{ approve: 'approved', reject: 'rejected', cancel: 'cancelled' }[act]}`); m.close(); pollBadges(); renderers[active]?.(); } catch { /* */ }
   };
   box.querySelector('#q-approve')?.addEventListener('click', () => quick('approve'));
   box.querySelector('#q-reject')?.addEventListener('click', () => quick('reject'));
@@ -271,7 +304,7 @@ function kycDocLinks(k) {
 renderers.kyc = async () => {
   const v = $('#view-kyc');
   v.innerHTML = head('Identity verification (KYC)', 'Every submission and its documents are kept here permanently — view them any time.') + '<div class="empty">Loading…</div>';
-  let res; try { res = await api('/admin/kyc?status=all', { silent: true }); } catch { return; }
+  let res; try { res = await api('/admin/kyc?status=all', { silent: true }); } catch { return loadFailed(v, renderers.kyc); }
   const all = res.items || [];
   const c = res.counts || {};
   const shown = kycTab === 'all' ? all : all.filter((k) => k.status === kycTab);
@@ -328,12 +361,15 @@ renderers.users = async () => {
       <div class="table-wrap mt-2"><table><thead><tr><th>User</th><th>Balance</th><th>Invested</th><th>ROI</th><th>KYC</th><th>Status</th><th>Joined</th><th></th></tr></thead>
       <tbody id="u-body"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody></table></div>
     </div>`;
+  let latest = 0;
   const load = async () => {
+    const mine = ++latest;
     const q = new URLSearchParams({ limit: '200' });
     if ($('#u-search').value) q.set('search', $('#u-search').value);
     if ($('#u-status').value) q.set('status', $('#u-status').value);
     try {
       const { data } = await api(`/admin/users?${q}`, { silent: true });
+      if (mine !== latest) return;
       const body = $('#u-body');
       body.innerHTML = data.length ? data.map((u) => `<tr class="clickable" data-user="${u.id}">
         <td><b>${u.name}</b><div class="faint" style="font-size:11px">${u.email}</div></td>
@@ -341,13 +377,15 @@ renderers.users = async () => {
         <td><span class="tag ${u.kycStatus}">${u.kycStatus}</span></td><td><span class="tag ${u.status}">${u.status}</span></td>
         <td class="faint nowrap">${fmtDay(u.createdAt)}</td><td><button class="btn sm ghost">Manage</button></td></tr>`).join('') : '<tr><td colspan="8" class="empty">No users</td></tr>';
       body.querySelectorAll('[data-user]').forEach((r) => r.addEventListener('click', () => openUser(r.dataset.user)));
-    } catch { /* */ }
+    } catch { if (mine === latest) $('#u-body').innerHTML = '<tr><td colspan="8" class="empty">Could not load users. Open this page again to retry.</td></tr>'; }
   };
   let t;
   $('#u-search').addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
   $('#u-status').addEventListener('change', load);
   load();
 };
+
+const withCurrent = (list, current) => (current && !list.includes(current) ? [current, ...list] : list);
 
 async function openUser(id) {
   let d;
@@ -399,11 +437,11 @@ async function openUser(id) {
         <div class="row"><div class="field" style="flex:1"><label>Phone</label><input class="input" name="phone" value="${p.phone || ''}" /></div>
         <div class="field" style="flex:1"><label>DOB</label><input class="input" type="date" name="dateOfBirth" value="${p.dateOfBirth || ''}" /></div></div>
         <div class="row">
-          <div class="field" style="flex:1"><label>Country</label><select class="input" name="country">${cfg.countries.map((c) => `<option ${c === p.country ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+          <div class="field" style="flex:1"><label>Country</label><select class="input" name="country">${withCurrent(cfg.countries, p.country).map((c) => `<option ${c === p.country ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
           <div class="field" style="flex:1"><label>Currency</label><select class="input" name="currency">${cfg.currencies.map((c) => `<option value="${c.code}" ${c.code === p.currency ? 'selected' : ''}>${c.code}</option>`).join('')}</select></div>
         </div>
         <div class="row">
-          <div class="field" style="flex:1"><label>Account type</label><select class="input" name="accountType">${cfg.accountTypes.map((c) => `<option ${c === p.accountType ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+          <div class="field" style="flex:1"><label>Account type</label><select class="input" name="accountType">${withCurrent(cfg.accountTypes, p.accountType).map((c) => `<option ${c === p.accountType ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
           <div class="field" style="flex:1"><label>Status</label><select class="input" name="status">${['pending', 'active', 'frozen', 'suspended'].map((s) => `<option ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
         </div>
         <div class="row">
@@ -592,18 +630,21 @@ renderers.transactions = async () => {
       <div class="tabs" id="t-filter">${['all', 'deposit', 'withdrawal', 'investment', 'roi', 'referral', 'trade_pnl', 'admin_credit', 'admin_debit'].map((t, i) => `<button data-t="${t}" class="${i === 0 ? 'active' : ''}">${t === 'all' ? 'All' : t.replace('_', ' ')}</button>`).join('')}</div>
       <div class="table-wrap"><table><thead><tr><th>User</th><th>Type</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody id="t-body"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody></table></div>
     </div>`;
+  let latest = 0;
   const load = async (type) => {
+    const mine = ++latest;
     const q = new URLSearchParams({ limit: '300' });
     if (type && type !== 'all') q.set('type', type);
     try {
       const { data } = await api(`/admin/transactions?${q}`, { silent: true });
+      if (mine !== latest) return;
       const body = $('#t-body');
       body.innerHTML = data.length ? data.map((t) => `<tr class="clickable" data-tx="${t.id}">
         <td>${t.user?.name || '—'}<div class="faint" style="font-size:11px">${t.user?.email || ''}</div></td>
         <td>${t.type.replace('_', ' ')}</td><td class="mono">${C(t.amount)}</td><td><span class="tag ${t.status}">${t.status}</span></td>
         <td class="faint nowrap">${fmtDate(t.createdAt)}</td></tr>`).join('') : '<tr><td colspan="5" class="empty">Nothing</td></tr>';
       body.querySelectorAll('[data-tx]').forEach((r) => r.addEventListener('click', () => openTx(r.dataset.tx, true)));
-    } catch { /* */ }
+    } catch { if (mine === latest) $('#t-body').innerHTML = '<tr><td colspan="5" class="empty">Could not load transactions. Pick a tab to retry.</td></tr>'; }
   };
   v.querySelectorAll('#t-filter button').forEach((b) => b.addEventListener('click', () => {
     v.querySelectorAll('#t-filter button').forEach((x) => x.classList.toggle('active', x === b));
@@ -729,17 +770,17 @@ async function openRobot(id) {
 renderers.emails = async () => {
   const v = $('#view-emails');
   v.innerHTML = head('Email alert log', 'Every alert the platform has sent. If SMTP is configured in .env these are delivered for real; otherwise they are logged here.') + '<div class="empty">Loading…</div>';
-  let rows; try { rows = await api('/admin/emails', { silent: true }); } catch { return; }
+  let rows; try { rows = await api('/admin/emails', { silent: true }); } catch { return loadFailed(v, renderers.emails); }
   v.innerHTML = head('Email alert log', 'Every alert the platform has sent.') + `
     <div class="card"><div class="table-wrap"><table><thead><tr><th>To</th><th>Subject</th><th>Category</th><th>Delivery</th><th>When</th></tr></thead>
-    <tbody>${rows.map((e) => `<tr class="clickable" data-eml='${encodeURIComponent(JSON.stringify({ s: e.subject, b: e.body, t: e.to }))}'>
+    <tbody>${rows.map((e, i) => `<tr class="clickable" data-eml="${i}">
       <td class="mono" style="font-size:12px">${e.to || '—'}</td><td>${e.subject}</td><td>${e.category}</td>
       <td><span class="tag ${e.delivery === 'sent' ? 'completed' : e.delivery === 'failed' ? 'rejected' : 'pending'}">${e.delivery}</span></td>
       <td class="faint nowrap">${fmtDate(e.createdAt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No emails yet</td></tr>'}</tbody></table></div></div>`;
   v.querySelectorAll('[data-eml]').forEach((r) => r.addEventListener('click', () => {
-    const e = JSON.parse(decodeURIComponent(r.dataset.eml));
+    const { subject: s, body: b, to: t } = rows[Number(r.dataset.eml)];
     const box = el('div');
-    box.innerHTML = `<h3>${e.s}</h3><div class="faint mt-1" style="font-size:12px">To: ${e.t || '—'}</div><p class="mt-2" style="font-size:13.5px;white-space:pre-wrap">${e.b}</p>`;
+    box.innerHTML = `<h3>${s}</h3><div class="faint mt-1" style="font-size:12px">To: ${t || '—'}</div><p class="mt-2" style="font-size:13.5px;white-space:pre-wrap">${b}</p>`;
     modal(box);
   }));
 };
@@ -748,7 +789,7 @@ renderers.emails = async () => {
 renderers.wallets = async () => {
   const v = $('#view-wallets');
   v.innerHTML = head('Linked wallets') + '<div class="empty">Loading…</div>';
-  let rows; try { rows = await api('/admin/wallets', { silent: true }); } catch { return; }
+  let rows; try { rows = await api('/admin/wallets', { silent: true }); } catch { return loadFailed(v, renderers.wallets); }
   v.innerHTML = head('Linked wallets', 'User-saved withdrawal addresses.') + `
     <div class="card"><div class="table-wrap"><table><thead><tr><th>User</th><th>Label</th><th>Network</th><th>Address</th><th>Verified</th><th></th></tr></thead>
     <tbody>${rows.map((w) => `<tr><td>${w.user?.name || '—'}</td><td>${w.label}</td><td>${w.network}</td><td class="mono" style="word-break:break-all">${w.address}</td>
@@ -821,7 +862,8 @@ function planForm(plan) {
 renderers.crypto = async () => {
   const v = $('#view-crypto');
   v.innerHTML = head('Crypto deposit methods', 'Set the deposit address for each coin/network. Users can only deposit to methods that have an address.') + '<div class="between"><div></div><button class="btn primary sm" id="new-cm">+ Add method</button></div><div class="grid cols-2 mt-2" id="cm-list"><div class="empty">Loading…</div></div>';
-  let s; try { s = await api('/admin/settings', { silent: true }); } catch { return; }
+  let s; try { s = await api('/admin/settings', { silent: true }); } catch { return loadFailed(v, renderers.settings); }
+  if (!state.cfg) { try { state.cfg = await api('/config', { silent: true }); } catch { /* the current currency is still listed */ } }
   const methods = [...s.cryptoMethods].sort((a, b) => a.rank - b.rank);
   $('#cm-list').innerHTML = methods.map((m) => `
     <div class="card">
@@ -865,7 +907,7 @@ renderers.settings = async () => {
       <div class="card"><h3>Economics</h3>
         <form id="cfg" class="mt-2">
           <div class="row"><div class="field" style="flex:1"><label>Brand name</label><input class="input" name="brandName" value="${s.brandName}" /></div>
-          <div class="field" style="flex:1"><label>Base currency</label><input class="input" name="baseCurrency" value="${s.baseCurrency}" /></div></div>
+          <div class="field" style="flex:1"><label>Base currency</label><select class="input" name="baseCurrency">${withCurrent((state.cfg?.currencies || []).map((c) => c.code), s.baseCurrency).map((c) => `<option ${c === s.baseCurrency ? 'selected' : ''}>${c}</option>`).join('')}</select></div></div>
           <div class="row"><div class="field" style="flex:1"><label>Referral %</label><input class="input mono" name="referralPercent" type="number" step="any" value="${s.referralPercent}" /></div>
           <div class="field" style="flex:1"><label>Withdrawal fee %</label><input class="input mono" name="withdrawalFeePercent" type="number" step="any" value="${s.withdrawalFeePercent}" /></div></div>
           <div class="row"><div class="field" style="flex:1"><label>Min deposit</label><input class="input mono" name="minDeposit" type="number" step="any" value="${s.minDeposit}" /></div>
@@ -1001,18 +1043,24 @@ renderers.support = async () => {
   const v = $('#view-support');
   v.innerHTML = head('Support Inbox', 'Messages from users — especially suspended accounts asking for help. Open one to read screenshots and reply.') + '<div class="card"><div class="empty">Loading…</div></div>';
   let data;
-  try { data = await api('/admin/support', { silent: true }); } catch { return; }
-  const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  try { data = await api('/admin/support', { silent: true }); } catch { return loadFailed(v, renderers.support); }
   v.innerHTML = head('Support Inbox', 'Messages from users — especially suspended accounts asking for help. Open one to read screenshots and reply.') + `
     <div class="card"><div class="table-wrap"><table><thead><tr><th>User</th><th>Status</th><th>Last message</th><th>When</th><th></th></tr></thead><tbody>
     ${data.threads.length ? data.threads.map((t) => `<tr class="sc-inbox-row" data-uid="${t.userId}">
-      <td><b>${esc(t.name)}</b><div class="faint" style="font-size:11px">${esc(t.email)}</div></td>
+      <td><b>${t.name}</b><div class="faint" style="font-size:11px">${t.email}</div></td>
       <td><span class="tag ${t.status}">${t.status}</span></td>
-      <td>${t.unread ? `<span class="pill warn" style="margin-right:6px">${t.unread} new</span>` : ''}<span class="faint">${t.lastSender === 'admin' ? 'You: ' : ''}</span>${esc(t.lastMessage)}</td>
+      <td>${t.unread ? `<span class="pill warn" style="margin-right:6px">${t.unread} new</span>` : ''}<span class="faint">${t.lastSender === 'admin' ? 'You: ' : ''}</span>${t.lastMessage}</td>
       <td class="faint nowrap">${timeAgo(t.lastAt)}</td><td><button class="btn sm ghost">Open</button></td></tr>`).join('') : '<tr><td colspan="5" class="empty">No support messages yet</td></tr>'}
     </tbody></table></div></div>`;
   v.querySelectorAll('[data-uid]').forEach((r) => r.addEventListener('click', () => openSupportThread(r.dataset.uid)));
 };
+
+/** The member with exactly this email: a partial match must never receive someone else's message. */
+async function memberByEmail(email) {
+  const want = email.trim().toLowerCase();
+  const { data } = await api(`/admin/users?search=${encodeURIComponent(want)}&limit=500`, { silent: true, fresh: true });
+  return data.find((u) => u.email.toLowerCase() === safe(want));
+}
 
 renderers.broadcast = async () => {
   const v = $('#view-broadcast');
@@ -1031,7 +1079,7 @@ renderers.broadcast = async () => {
     const f = Object.fromEntries(new FormData(e.target));
     let userId;
     if (f.email) {
-      try { const { data } = await api(`/admin/users?search=${encodeURIComponent(f.email)}&limit=1`, { silent: true }); userId = data[0]?.id; if (!userId) return toast('No user with that email', 'warn'); } catch { return; }
+      try { userId = (await memberByEmail(f.email))?.id; if (!userId) return toast('No user with that email', 'warn'); } catch { return toast('Could not check that email — please try again', 'error'); }
     }
     try { await api('/admin/notifications/broadcast', { method: 'POST', body: { title: f.title, body: f.body, level: f.level, userId } }); toast('Announcement sent'); e.target.reset(); } catch { /* */ }
   });
@@ -1043,7 +1091,7 @@ const POP_STYLE = { info: '📣 Info', success: '✅ Success', warning: '⚠️ 
 renderers.popups = async () => {
   const v = $('#view-popups');
   v.innerHTML = head('Pop-up Messages', 'Send a message that pops up on every member\'s dashboard (or one member\'s). It stays queued until they tap “Got it”, and you can track who has seen it.') + '<div class="empty">Loading…</div>';
-  let rows; try { rows = await api('/admin/popups', { silent: true }); } catch { return; }
+  let rows; try { rows = await api('/admin/popups', { silent: true }); } catch { return loadFailed(v, renderers.popups); }
 
   v.innerHTML = head('Pop-up Messages', 'Send a message that pops up on each member\'s dashboard. It stays queued until they acknowledge it — you can see who has.') + `
     <div class="card" style="max-width:600px">
@@ -1087,8 +1135,7 @@ renderers.popups = async () => {
       let userId = null;
       if (f.audience === 'user') {
         if (!f.email) { toast('Enter the member\'s email', 'error'); return; }
-        const { data } = await api(`/admin/users?search=${encodeURIComponent(f.email)}&limit=1`, { silent: true });
-        userId = data[0]?.id;
+        userId = (await memberByEmail(f.email))?.id;
         if (!userId) { toast('No member with that email', 'warn'); return; }
       }
       await api('/admin/popups', { method: 'POST', body: {
@@ -1128,7 +1175,7 @@ function popRow(p) {
 renderers.profile = async () => {
   const v = $('#view-profile');
   v.innerHTML = head('My Profile') + '<div class="empty">Loading…</div>';
-  let p; try { p = await api('/me/profile', { silent: true }); } catch { return; }
+  let p; try { p = await api('/me/profile', { silent: true }); } catch { return loadFailed(v, renderers.profile); }
   v.innerHTML = `
     ${head('My Profile', 'Your administrator account and the credentials you sign in with.')}
     <div class="grid cols-2">
