@@ -16,6 +16,13 @@ async function decorate(sub) {
   return { ...sub, documents: await filesByIds(sub.documentFileIds || []) };
 }
 
+/** One person's submissions, newest first. */
+export async function listKycForUser(userId) {
+  const rows = await db.kyc.find({ userId });
+  rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return Promise.all(rows.map(decorate));
+}
+
 export async function submitKyc(userId, { documentType, documentNumber, files }) {
   const user = await db.users.findById(userId);
   if (!user) throw notFound('User not found');

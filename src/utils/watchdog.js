@@ -1,42 +1,44 @@
-import { pingDb } from '../db/client.js';
+import { pingDb, resetPool } from '../db/client.js';
 
 /**
- * Self-healing for a wedged database pool.
+ * Self-healing for a frozen database pool.
  *
- * On hosted setups (Render → Supabase pooler) a connection can occasionally stall mid-query and never
- * come back; once enough of them stall every request waits until the 30s API timeout ("everything is
- * freezing"). Reconnecting is the cure, so when the database stops answering — or API requests keep
- * timing out — we exit and let the host restart the process with a clean pool (takes ~30–60s).
+ * On hosted setups (Render → Supabase pooler) a connection can stall mid-query and never come back; once enough of
+ * them stall every request waits until the 30s API timeout ("everything is freezing"). The cure is a fresh set of
+ * connections, which is done here inside the running server: it never exits, so nobody is cut off by a restart and
+ * the host has no crash to report.
  *
- * Config / credential problems are NOT a stall (a restart can't fix them), so those never trigger it.
+ * Config / credential problems are not a stall (new connections can't fix them), so those are only logged.
  */
 const timeouts = [];
 export const noteTimeout = () => { timeouts.push(Date.now()); };
 
-const NO_RESTART = new Set(['28P01', '28000', 'ENOTFOUND', '3D000']);
+const CONFIG_ERRORS = new Set(['28P01', '28000', 'ENOTFOUND', '3D000']);
 
-export function startWatchdog({ intervalMs = 30000, pingMs = 20000, failLimit = 3, timeoutLimit = 12, minUptimeSec = 240 } = {}) {
+export function startWatchdog({ intervalMs = 20000, pingMs = 15000, failLimit = 2, timeoutLimit = 6, cooldownMs = 60000 } = {}) {
   let fails = 0;
+  let lastReset = 0;
   const tick = async () => {
     const cutoff = Date.now() - 90000;
     while (timeouts.length && timeouts[0] < cutoff) timeouts.shift();
-    let healthy = true;
     try {
       await pingDb(pingMs);
       fails = 0;
     } catch (err) {
-      if (NO_RESTART.has(err?.code)) {
-        console.error('[watchdog] database config problem (not restarting):', err.message);
+      if (CONFIG_ERRORS.has(err?.code)) {
+        console.error('[watchdog] database config problem:', err.message);
         return;
       }
       fails += 1;
-      healthy = false;
       console.error(`[watchdog] database ping failed (${fails}/${failLimit}):`, err?.message || err);
     }
-    const stalled = (!healthy && fails >= failLimit) || timeouts.length >= timeoutLimit;
-    if (stalled && process.uptime() > minUptimeSec) {
-      console.error(`[watchdog] database pool is wedged (fails=${fails}, recent API timeouts=${timeouts.length}) — restarting for a clean pool`);
-      process.exit(1);
+    const stalled = fails >= failLimit || timeouts.length >= timeoutLimit;
+    if (stalled && Date.now() - lastReset > cooldownMs) {
+      console.error(`[watchdog] database connections stalled (failed pings=${fails}, recent API timeouts=${timeouts.length}) — opening a fresh pool`);
+      lastReset = Date.now();
+      fails = 0;
+      timeouts.length = 0;
+      resetPool();
     }
   };
   const t = setInterval(tick, intervalMs);

@@ -61,7 +61,7 @@ export function createApp() {
     next();
   });
 
-  // deeper check — hits the database. Point the host's health check here so a wedged pool restarts the service.
+  // deeper check that hits the database, for diagnosis. Keep the host's health check on /api/health.
   app.get('/api/health/db', async (_req, res) => {
     const t = Date.now();
     try {

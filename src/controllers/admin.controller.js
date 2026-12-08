@@ -4,7 +4,7 @@ import { badRequest, notFound } from '../utils/errors.js';
 import { db } from '../db/store.js';
 import { listUsers, getUserProfile, adminUpdateUser } from '../services/user.service.js';
 import {
-  listTransactions, getTransaction, decorateTransaction,
+  listTransactions, getTransaction,
 } from '../services/ledger.service.js';
 import { platformStats, recentActivity } from '../services/stats.service.js';
 import {
@@ -28,7 +28,7 @@ import {
 import {
   pendingUsers, approveUser, rejectUser, editTransaction, freezeUser, setAccess, deleteUser,
 } from '../services/admin.service.js';
-import { listKycForReview, reviewKyc, kycCounts } from '../services/kyc.service.js';
+import { listKycForReview, listKycForUser, reviewKyc, kycCounts } from '../services/kyc.service.js';
 import { setWalletVerified } from '../services/wallet-link.service.js';
 import { broadcast } from '../services/notification.service.js';
 import {
@@ -55,7 +55,7 @@ export const users = asyncHandler(async (req, res) => {
 });
 export const userDetail = asyncHandler(async (req, res) => {
   const id = req.params.id;
-  const [profile, txs, investments, trades, robotForUser, robotRows, walletRows, allKyc] = await Promise.all([
+  const [profile, txs, investments, trades, robotForUser, robotRows, walletRows, kyc] = await Promise.all([
     getUserProfile(id),
     listTransactions({ userId: id }),
     listInvestments({ userId: id }),
@@ -63,16 +63,17 @@ export const userDetail = asyncHandler(async (req, res) => {
     getRobotForUser(id),
     db.robots.find({ userId: id }),
     db.wallets.find({ userId: id }),
-    listKycForReview('all'),
+    listKycForUser(id),
   ]);
   if (!profile) throw notFound('User not found');
   const open = trades.filter((t) => t.status === 'open');
   const closed = trades.filter((t) => t.status === 'closed');
   ok(res, {
     profile,
-    transactions: await Promise.all(txs.slice(0, 50).map(decorateTransaction)),
+    // only what the window shows: the latest entries, and every open position plus recent closed ones
+    transactions: txs.slice(0, 50),
     investments,
-    trades,
+    trades: [...open, ...closed.slice(0, 50)],
     tradingAccount: {
       balance: profile.balance,
       openPositions: open.length,
@@ -83,7 +84,7 @@ export const userDetail = asyncHandler(async (req, res) => {
     },
     robots: robotRows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
     wallets: walletRows,
-    kyc: allKyc.filter((k) => k.user?.id === id || k.userId === id),
+    kyc,
   });
 });
 export const updateUser = asyncHandler(async (req, res) => {

@@ -48,16 +48,13 @@ let viewGuard = null;
   pollBadges();
   setInterval(pollBadges, 15000);
 
-  // fetch the other pages ahead of time, so they open the moment they are clicked
-  let warmTimer = setTimeout(warmUp, 1200);
-  window.addEventListener('mt5:cleared', () => { clearTimeout(warmTimer); warmTimer = setTimeout(warmUp, 4000); });
+  // fetch the everyday pages ahead of time, so they open the moment they are clicked
+  setTimeout(warmUp, 2500);
 })();
 
+// only the light, often-used lists; the heavy ones load when you open them
 const warmUp = () => prefetch([
-  '/admin/users?limit=200', '/admin/requests', '/admin/users/pending', '/admin/transactions?limit=300',
-  '/admin/kyc?status=all', '/admin/stats', '/admin/activity', '/admin/investments?limit=200', '/admin/trades?limit=200',
-  '/admin/robots', '/admin/wallets', '/admin/plans', '/admin/settings', '/admin/popups', '/admin/testimonials',
-  '/admin/emails', '/me/profile', '/admin/support',
+  '/admin/users?limit=200', '/admin/requests', '/admin/users/pending', '/admin/support', '/admin/settings',
 ]);
 
 /** Currency, country lists and desk prices — loaded together, without holding up the page. */

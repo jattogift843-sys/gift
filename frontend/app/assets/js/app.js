@@ -101,8 +101,7 @@ let viewGuard = null;
   window.addEventListener('focus', refresh);
 
   // fetch the other pages ahead of time, so they open the moment they are clicked
-  let warmTimer = setTimeout(warmUp, 1200);
-  window.addEventListener('mt5:cleared', () => { clearTimeout(warmTimer); warmTimer = setTimeout(warmUp, 4000); });
+  setTimeout(warmUp, 2500);
 })();
 
 const warmUp = () => prefetch([

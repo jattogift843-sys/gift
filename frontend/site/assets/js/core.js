@@ -127,13 +127,13 @@ export function api(path, opts = {}) {
   return Promise.resolve(JSON.parse(hit.json));
 }
 
-/** Loads the other pages' data in the background, a few at a time, so the first click on them is instant too. */
+/** Loads other pages' data in the background, one request at a time so it never crowds out what you are doing. */
 export async function prefetch(paths) {
   const queue = paths.filter((p) => !peek(p));
   const worker = async () => {
     while (queue.length) await load(queue.shift(), { silent: true }).catch(() => {});
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  await worker();
 }
 
 /**
