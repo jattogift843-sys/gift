@@ -74,7 +74,7 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
   paintIdentity();
   applyAccountState();
   mountLiveChat();
-  $('#balance').textContent = C(user.balance ?? 0);
+  showBalance(user.balance ?? 0);
 
   const toggleSidebar = (force) => {
     const s = $('#sidebar');
@@ -97,6 +97,7 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
   if (active === 'overview' && renderers.overview) renderers.overview();
 
   setInterval(pollQuotes, 5000);
+  setInterval(() => { if (!document.hidden && (active === 'trade' || live?.positions.length)) pollLive(); }, 4000);
   setInterval(refresh, 12000);
   // refresh the moment the user returns to the tab, so an admin balance
   // change / approval shows up straight away
@@ -174,7 +175,9 @@ async function refresh() {
     state.dashboard = d;
     state.currency = d.profile?.currency || state.currency;
     if (d.profile) state.user = { ...state.user, ...d.profile };
-    $('#balance').textContent = C(d.summary.balance);
+    // with a position open the live figure (updated every few seconds) wins over the settled cash figure
+    if (!live?.positions.length) showBalance(d.summary.balance);
+    pollLive();
     paintBell(d.unreadNotifications, d.notifications);
     paintNotifBar(d.notifications);
     showPopups(d.popups);
@@ -185,6 +188,73 @@ async function refresh() {
     if (active === 'portfolio' && renderers.portfolio) renderers.portfolio();
     if (active === 'aibot' && renderers.aibot) renderers.aibot();
   } catch { /* auth guard handles session loss */ }
+}
+
+/* ============================ LIVE BALANCE ============================ */
+let live = null; // last /trades/live answer
+let liveBusy = false;
+
+/** Writes money into an element, counting up or down to the new figure and flashing green / red. */
+function countTo(node, value) {
+  if (!node) return;
+  const from = Number(node.dataset.value);
+  node.dataset.value = value;
+  cancelAnimationFrame(node._raf);
+  if (!Number.isFinite(from) || from === value || document.hidden) { node.textContent = C(value); return; }
+  node.classList.remove('flash-up', 'flash-down');
+  void node.offsetWidth; // restart the flash
+  node.classList.add(value > from ? 'flash-up' : 'flash-down');
+  const start = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - start) / 900);
+    node.textContent = C(from + (value - from) * k);
+    if (k < 1) node._raf = requestAnimationFrame(step);
+  };
+  node._raf = requestAnimationFrame(step);
+}
+
+/** Top-bar balance: live (cash + open positions) while trading, the settled cash balance otherwise. */
+function showBalance(value, isLive = false) {
+  const label = $('#balance-label');
+  if (label) label.textContent = isLive ? 'Live balance' : 'Available balance';
+  countTo($('#balance'), Number(value) || 0);
+}
+
+function paintLive() {
+  if (!live) return;
+  const trading = live.positions.length > 0;
+  showBalance(trading ? live.equity : live.balance, trading);
+  const chip = $('#live-chip');
+  if (!chip) return;
+  countTo($('#live-equity'), trading ? live.equity : live.balance);
+  const pnl = $('#live-pnl');
+  pnl.textContent = trading ? `${live.openPnl >= 0 ? '▲ +' : '▼ '}${C(live.openPnl)}` : 'No open trades';
+  pnl.className = `live-pnl ${!trading ? 'faint' : live.openPnl >= 0 ? 'up' : 'down'}`;
+  $('#live-free').textContent = C(live.balance);
+  chip.classList.toggle('winning', trading && live.openPnl > 0);
+  chip.classList.toggle('losing', trading && live.openPnl < 0);
+  // keep the open-positions table moving too
+  for (const p of live.positions) {
+    const row = document.querySelector(`#open-body tr[data-trade="${p.id}"]`);
+    if (!row) continue;
+    row.querySelector('.t-live').textContent = fmtNum(p.livePrice, 5);
+    const cell = row.querySelector('.t-pnl');
+    cell.textContent = `${p.livePnl >= 0 ? '+' : ''}${C(p.livePnl)}`;
+    cell.className = `mono t-pnl ${p.livePnl >= 0 ? 'up' : 'down'}`;
+  }
+}
+
+async function pollLive() {
+  if (liveBusy) return;
+  liveBusy = true;
+  try {
+    const before = live?.positions.map((p) => p.id).sort().join();
+    live = await api('/trades/live', { silent: true });
+    paintLive();
+    // a position was opened or closed elsewhere (admin desk, another tab) → redraw the tables
+    const after = live.positions.map((p) => p.id).sort().join();
+    if (before !== undefined && before !== after && active === 'trade') await loadTrades();
+  } catch { /* next tick */ } finally { liveBusy = false; }
 }
 
 function paintDashHero() {
@@ -596,7 +666,8 @@ renderers.invest = async () => {
   const v = $('#view-invest');
   v.innerHTML = head('Investment plans', 'Stake from your available balance — ROI is credited automatically on schedule.') + '<div class="grid cols-2" id="plan-list"><div class="empty">Loading…</div></div>';
   try { state.plans = await api('/plans', { silent: true }); } catch { return; }
-  const bal = state.dashboard?.summary.balance ?? 0;
+  // the dashboard may not have loaded yet (page opened straight on #trade) — fall back to the account's own balance
+  const bal = state.dashboard?.summary.balance ?? state.user?.balance ?? 0;
   $('#plan-list').innerHTML = state.plans.map((p) => `
     <div class="card">
       <div class="between"><h3>${p.name}</h3><span class="pill up">${fmtNum(p.roiPercent, 2)}% / ${p.periodHours}h</span></div>
@@ -801,12 +872,27 @@ renderers.aibot = async () => {
 /* ---- TRADE ---- */
 renderers.trade = async () => {
   const v = $('#view-trade');
-  const bal = state.dashboard?.summary.balance ?? 0;
+  // the dashboard may not have loaded yet (page opened straight on #trade) — fall back to the account's own balance
+  const bal = state.dashboard?.summary.balance ?? state.user?.balance ?? 0;
   const robot = state.dashboard?.robot;
   v.innerHTML = `
     ${head('Trading desk', 'Multi-asset execution — FX, metals, indices and crypto. Charts by TradingView.')}
     ${robot ? `<div class="notif-bar"><span class="ico">🤖</span><div>Your <b>${robot.name}</b> is running — ${robot.stats.trades} trade(s), profit <b class="${robot.stats.netPnl >= 0 ? 'up' : 'down'}">${C(robot.stats.netPnl)}</b> of ${C(robot.targetProfit)} target. <a style="color:var(--brand);cursor:pointer" data-goto="aibot">Manage AI bot →</a></div></div>` : ''}
     ${bal <= 0 ? `<div class="notif-bar warning"><span class="ico">💰</span><div>You need a funded balance to open a trade. <a style="color:var(--brand);cursor:pointer" data-goto="deposit">Deposit funds →</a></div></div>` : ''}
+    <div class="live-dock">
+      <div class="live-chip" id="live-chip" aria-live="off">
+        <span class="live-ico">💰</span>
+        <div class="live-main">
+          <div class="live-cap">Trading balance</div>
+          <div class="mono live-equity notranslate" id="live-equity">${C(bal)}</div>
+        </div>
+        <div class="live-side">
+          <div class="live-pnl faint notranslate" id="live-pnl">No open trades</div>
+          <div class="live-cap">Free: <span class="notranslate" id="live-free">${C(bal)}</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="live-note">Calculated from the desk prices below, which are simulated and differ from the chart.</div>
     <div class="tv-shell bleed" id="tv-shell">
       <div class="tv-bar">
         <span id="tv-hint">Swipe to scroll the page. Tap Draw to use the chart.</span>
@@ -866,7 +952,8 @@ renderers.trade = async () => {
   $('#tv-guard').addEventListener('click', () => setDraw(true));
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => go(b.dataset.goto)));
   mountChart('tv-chart', sel.value, { interval: '60', tall: true });
-  paintQuotes(); await loadTrades(); estMargin();
+  document.documentElement.style.setProperty('--topbar-h', `${$('.topbar')?.offsetHeight || 70}px`);
+  paintQuotes(); await loadTrades(); estMargin(); await pollLive();
 };
 
 function estMargin() {
@@ -890,10 +977,10 @@ async function loadTrades() {
   let trades; try { trades = await api('/trades', { silent: true }); } catch { return; }
   const open = trades.filter((t) => t.status === 'open');
   const hist = trades.filter((t) => t.status === 'closed');
-  $('#open-body').innerHTML = open.length ? open.map((t) => `<tr>
+  $('#open-body').innerHTML = open.length ? open.map((t) => `<tr data-trade="${t.id}">
     <td class="mono">${t.symbol}</td><td><span class="tag ${t.side === 'buy' ? 'open' : 'closed'}">${t.side}</span></td>
-    <td class="mono">${fmtNum(t.lots, 2)}</td><td class="mono">${fmtNum(t.entryPrice, 5)}</td><td class="mono">${fmtNum(t.livePrice, 5)}</td>
-    <td class="mono ${t.livePnl >= 0 ? 'up' : 'down'}">${t.livePnl >= 0 ? '+' : ''}${C(t.livePnl)}</td>
+    <td class="mono">${fmtNum(t.lots, 2)}</td><td class="mono">${fmtNum(t.entryPrice, 5)}</td><td class="mono t-live">${fmtNum(t.livePrice, 5)}</td>
+    <td class="mono t-pnl ${t.livePnl >= 0 ? 'up' : 'down'}">${t.livePnl >= 0 ? '+' : ''}${C(t.livePnl)}</td>
     <td><button class="btn sm danger" data-close="${t.id}">Close</button></td></tr>`).join('') : '<tr><td colspan="7" class="empty">No open positions</td></tr>';
   $('#hist-body').innerHTML = hist.length ? hist.map((t) => `<tr>
     <td class="mono">${t.symbol}</td><td>${t.side}</td><td class="mono">${fmtNum(t.lots, 2)}</td><td class="mono">${fmtNum(t.entryPrice, 5)}</td>
@@ -905,7 +992,7 @@ async function loadTrades() {
   }));
 }
 async function openPosition() {
-  if ((state.dashboard?.summary.balance ?? 0) <= 0) {
+  if (!((live?.balance ?? state.dashboard?.summary.balance ?? state.user?.balance ?? 0) > 0)) {
     return toast('You need a funded balance to trade. Please make a deposit first.', 'warn');
   }
   const btn = $('#t-open'); btn.disabled = true;

@@ -729,3 +729,28 @@ body.is-locked .tst-pop { display: none !important; }
   .lc-body .sc-list { max-height: 32vh; }
 }
 body.is-locked #lc-root { display: none; }
+
+/* ---------- live trading balance (follows you down the trading page) ---------- */
+.live-dock { position: sticky; top: var(--topbar-h, 70px); z-index: 35; display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 8px; pointer-events: none; }
+.live-chip {
+  display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 999px; pointer-events: auto;
+  background: rgba(14, 21, 36, .96); border: 1px solid var(--border); box-shadow: 0 10px 28px rgba(0, 0, 0, .45); transition: border-color .3s;
+}
+.live-chip.winning { border-color: rgba(31, 208, 138, .7); }
+.live-chip.losing { border-color: rgba(255, 90, 106, .7); }
+.live-ico { font-size: 20px; }
+.live-cap { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; white-space: nowrap; }
+.live-equity { font-size: 1.15rem; font-weight: 800; white-space: nowrap; }
+.live-side { text-align: right; border-left: 1px solid var(--border); padding-left: 12px; }
+.live-pnl { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.live-note { font-size: 11px; color: var(--muted); margin: -2px 0 10px; text-align: right; }
+.flash-up { animation: flashUp 1.2s ease-out; }
+.flash-down { animation: flashDown 1.2s ease-out; }
+@keyframes flashUp { 0%, 40% { color: var(--up); } }
+@keyframes flashDown { 0%, 40% { color: var(--down); } }
+@media (max-width: 760px) {
+  .live-chip { gap: 8px; padding: 6px 10px; }
+  .live-equity { font-size: 1rem; }
+  .live-side { padding-left: 8px; }
+  .live-ico { font-size: 17px; }
+}

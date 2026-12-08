@@ -92,6 +92,7 @@ api.get('/kyc', acc.kyc);
 api.post('/kyc', upload.array('documents', 6), acc.submitKycDocs);
 
 api.get('/trades', acc.trades);
+api.get('/trades/live', acc.tradeLive);
 api.post('/trades', acc.trade);
 api.post('/trades/:id/close', acc.closePosition);
 

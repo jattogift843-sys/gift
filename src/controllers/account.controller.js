@@ -19,7 +19,7 @@ import {
 } from '../services/robot.service.js';
 import { listEmails } from '../services/email.service.js';
 import { getQuotes } from '../services/market.service.js';
-import { listTrades, openTrade, closeTrade } from '../services/trade.service.js';
+import { listTrades, openTrade, closeTrade, liveAccount } from '../services/trade.service.js';
 import { getReferralOverview } from '../services/referral.service.js';
 import * as notifications from '../services/notification.service.js';
 import { pendingPopupsForUser, acknowledgePopup } from '../services/popup.service.js';
@@ -212,6 +212,7 @@ export const trades = asyncHandler(async (req, res) => {
   const rows = await listTrades({ userId: req.user.id, status: req.query.status });
   ok(res, rows.filter((t) => t.source !== 'robot'));
 });
+export const tradeLive = asyncHandler(async (req, res) => ok(res, await liveAccount(req.user)));
 export const trade = asyncHandler(async (req, res) => ok(res, await openTrade(req.user.id, req.body), 201));
 export const closePosition = asyncHandler(async (req, res) =>
   ok(res, await closeTrade(req.user.id, req.params.id)),
