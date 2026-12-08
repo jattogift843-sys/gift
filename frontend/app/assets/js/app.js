@@ -229,8 +229,8 @@ async function refresh() {
       if (!$('#ov-stats')) renderers.overview(); // first successful load
       paintDashHero(); paintMiniMarket(); paintOvStats(); paintOvLists();
     }
-    // live pages redraw themselves, but never while you are in the middle of using them
-    if ((active === 'portfolio' || active === 'aibot') && !viewGuard?.busy()) renderers[active]?.();
+    // the portfolio keeps itself current, but never while you are in the middle of using it (the AI bot page never redraws on its own)
+    if (active === 'portfolio' && !viewGuard?.busy()) renderers.portfolio();
   } catch { /* auth guard handles session loss */ }
 }
 
