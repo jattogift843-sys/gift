@@ -36,12 +36,135 @@ export const store = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* ---------- instant pages ----------
+ * The last answer to every read is remembered for this tab. A page is drawn from it the moment it is clicked
+ * (or refreshed) and the newest figures are fetched quietly behind it. Anything you save or submit wipes it. */
+const CACHE_KEY = 'mt5_cache';
+const MAX_STALE_MS = 30 * 60000;
+// live or must-be-exact data, never served from memory
+const NEVER_CACHE = /^\/(trades\/live|market\/quotes|me\/support|admin\/support\/|files|health|me\/transactions\/|admin\/transactions\/|admin\/users\/(?!pending)[^/?]+$)/;
+const inflight = new Map();
+let generation = 0;
+
+const whoAmI = () => {
+  try { return String(JSON.parse(atob(store.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub); } catch { return ''; }
+};
+const memory = (() => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CACHE_KEY));
+    if (saved && saved.who === whoAmI()) return new Map(saved.entries);
+  } catch { /* */ }
+  return new Map();
+})();
+let saveTimer = null;
+function saveMemory() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    const entries = [...memory].filter(([, v]) => v.json.length < 300000);
+    sessionStorage.setItem(CACHE_KEY, JSON.stringify({ who: whoAmI(), entries }));
+  } catch { /* storage full or blocked: pages still work, just without the head start */ }
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { if (saveTimer) saveMemory(); });
+
+export function clearCache() {
+  generation += 1;
+  memory.clear();
+  inflight.clear();
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try { sessionStorage.removeItem(CACHE_KEY); } catch { /* */ }
+  window.dispatchEvent(new Event('mt5:cleared'));
+}
+
+/** The remembered answer for a read (or null), without touching the network. */
+export function peek(path) {
+  const hit = memory.get(path);
+  return hit && Date.now() - hit.at < MAX_STALE_MS ? JSON.parse(hit.json) : null;
+}
+
+function load(path, opts) {
+  if (inflight.has(path)) return inflight.get(path);
+  const gen = generation;
+  const p = request(path, opts)
+    .then((data) => {
+      if (gen === generation && data !== undefined) {
+        const keep = path === '/auth/me' ? { ...data, token: undefined } : data;
+        memory.set(path, { at: Date.now(), json: JSON.stringify(keep) });
+        if (!saveTimer) saveTimer = setTimeout(saveMemory, 300);
+      }
+      return data;
+    })
+    .finally(() => { if (inflight.get(path) === p) inflight.delete(path); });
+  inflight.set(path, p);
+  return p;
+}
+
+/**
+ * Reads answer from memory at once when they can (pass fresh: true to insist on the server); writes always go
+ * to the server.
+ */
+export function api(path, opts = {}) {
+  const { method = 'GET', fresh = false } = opts;
+  if (method !== 'GET') {
+    // marking something as read changes no figures, so it keeps the memory
+    if (/\/read(-all)?$/.test(path)) { memory.delete('/me/notifications'); return request(path, opts); }
+    clearCache();
+    return request(path, opts).finally(clearCache);
+  }
+  if (NEVER_CACHE.test(path)) return request(path, opts);
+  const hit = memory.get(path);
+  if (fresh || !hit || Date.now() - hit.at >= MAX_STALE_MS) return load(path, opts);
+  if (Date.now() - hit.at > 3000 && !inflight.has(path)) {
+    const before = hit.json;
+    load(path, { ...opts, silent: true })
+      .then(() => {
+        const now = memory.get(path);
+        if (now && now.json !== before) window.dispatchEvent(new CustomEvent('mt5:updated', { detail: path }));
+      })
+      .catch(() => {});
+  }
+  return Promise.resolve(JSON.parse(hit.json));
+}
+
+/** Loads the other pages' data in the background, a few at a time, so the first click on them is instant too. */
+export async function prefetch(paths) {
+  const queue = paths.filter((p) => !peek(p));
+  const worker = async () => {
+    while (queue.length) await load(queue.shift(), { silent: true }).catch(() => {});
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
+/**
+ * Redraws the page on screen when newer figures arrive for it — unless you have already started typing on it or
+ * a dialog is open, so nothing you are doing is ever wiped. Call the returned function whenever the page changes.
+ */
+export function keepViewFresh(redraw) {
+  let touched = false;
+  let timer = null;
+  ['input', 'change', 'drop', 'click'].forEach((e) =>
+    document.addEventListener(e, (ev) => { if (ev.target.closest?.('.view')) touched = true; }, true));
+  const busy = () => touched || !!document.querySelector('.modal-backdrop');
+  window.addEventListener('mt5:updated', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!busy()) redraw(); }, 120);
+  });
+  return { busy, reset: () => { touched = false; clearTimeout(timer); } };
+}
+
+/** Answers a click at once with "Loading…" while the server is fetching what it opens. */
+export async function withLoading(promise, text = 'Loading…') {
+  const wait = modal(el('div', { class: 'empty' }, text));
+  try { return await promise; } finally { wait.close(); }
+}
+
 /**
  * API call with built-in resilience. While the server restarts or its database reconnects (a minute at most)
  * reads and sign-in are retried automatically instead of failing at once. Other writes are never retried,
  * so nothing is ever submitted twice.
  */
-export async function api(path, { method = 'GET', body, silent = false, timeoutMs = 25000 } = {}) {
+async function request(path, { method = 'GET', body, silent = false, timeoutMs = 25000 } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (store.token) headers.Authorization = `Bearer ${store.token}`;
   const retryable = method === 'GET' || path === '/auth/login';
@@ -79,6 +202,7 @@ export async function api(path, { method = 'GET', body, silent = false, timeoutM
     const err = new Error(msg);
     err.status = res.status;
     err.code = json?.error?.code;
+    if (res.status === 401) clearCache();
     throw err;
   }
   // sliding session: the server sends a fresh token now and then while the user is active
@@ -162,11 +286,17 @@ export const el = (tag, props = {}, ...kids) => {
  * Resolves the signed-in user, or sends the visitor to the sign-in page.
  * Only a definite "not signed in" answer (401 / 403) ever signs anyone out. A slow or restarting server never
  * does — the page waits and keeps retrying instead, so signing in can never bounce you straight back out.
+ * With background: true the page is already on screen (drawn from memory), so no waiting screen is put over it.
  */
-export async function requireAuth(role) {
+export async function requireAuth(role, { background = false } = {}) {
+  if (idleTooLong()) {
+    store.token = null;
+    await logout();
+    return null;
+  }
   let overlay = null;
   const showWaiting = () => {
-    if (overlay) return;
+    if (overlay || background) return;
     overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#05070d;color:#e8edf6;font:15px Inter,system-ui,sans-serif;text-align:center;padding:24px';
     overlay.innerHTML = '<div><div style="font-size:34px;margin-bottom:10px">⏳</div><b>Connecting to the server…</b><div style="opacity:.65;margin-top:8px;max-width:320px">The service is waking up. This can take up to a minute — please wait, you will stay signed in.</div><a href="/login" style="color:#00e0a4;display:inline-block;margin-top:14px;font-size:13px">Sign in again instead</a></div>';
@@ -174,11 +304,12 @@ export async function requireAuth(role) {
   };
   const goLogin = () => {
     store.token = null;
+    clearCache();
     location.href = `${SITE_URL}/login?next=${encodeURIComponent(location.pathname)}`;
   };
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const data = await api('/auth/me', { silent: true, timeoutMs: 30000 });
+      const data = await api('/auth/me', { silent: true, timeoutMs: 30000, fresh: true });
       const user = data.user;
       overlay?.remove();
       if (role && user.role !== role) {
@@ -206,21 +337,30 @@ export async function requireAuth(role) {
  * next visit then asks you to sign in again. Active sessions also keep their token fresh in the background.
  */
 const IDLE_MINUTES = 60;
+const ACTIVE_KEY = 'mt5_last_active';
+function idleTooLong() {
+  try {
+    const last = Number(localStorage.getItem(ACTIVE_KEY));
+    return !!last && Date.now() - last > IDLE_MINUTES * 60000;
+  } catch { return false; }
+}
 let guardStarted = false;
 function startSessionGuard() {
   if (guardStarted) return;
   guardStarted = true;
-  const KEY = 'mt5_last_active';
-  const touch = () => { try { localStorage.setItem(KEY, String(Date.now())); } catch { /* */ } };
+  const touch = () => { try { localStorage.setItem(ACTIVE_KEY, String(Date.now())); } catch { /* */ } };
   let lastWrite = 0;
-  const onActivity = () => { const n = Date.now(); if (n - lastWrite > 15000) { lastWrite = n; touch(); } };
+  const onActivity = () => {
+    // coming back to a sleeping laptop or phone: the first touch must not revive an expired session
+    if (idleTooLong()) return;
+    const n = Date.now();
+    if (n - lastWrite > 15000) { lastWrite = n; touch(); }
+  };
   touch();
   ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'wheel', 'click'].forEach((e) =>
     window.addEventListener(e, onActivity, { passive: true, capture: true }));
   setInterval(async () => {
-    let last = Date.now();
-    try { last = Number(localStorage.getItem(KEY)) || Date.now(); } catch { /* */ }
-    if (Date.now() - last > IDLE_MINUTES * 60000) {
+    if (idleTooLong()) {
       try { toast('You were signed out because you were inactive. Please sign in again.', 'info', 6000); } catch { /* */ }
       await logout();
     }
@@ -228,13 +368,15 @@ function startSessionGuard() {
   // keep the session (and the server) warm while the user is active
   setInterval(() => {
     if (document.hidden) return;
-    api('/auth/me', { silent: true }).catch(() => {});
+    api('/auth/me', { silent: true, fresh: true }).catch(() => {});
   }, 5 * 60000);
 }
 
 export async function logout() {
   await api('/auth/logout', { method: 'POST', silent: true }).catch(() => {});
   store.token = null;
+  clearCache();
+  try { localStorage.removeItem(ACTIVE_KEY); } catch { /* */ }
   location.href = `${SITE_URL}/login`;
 }
 

@@ -1,6 +1,7 @@
 import {
   api, store, toast, $, $$, el, requireAuth, logout, modal, confirmDialog,
   fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat, mountLiveChat,
+  peek, prefetch, clearCache, keepViewFresh, withLoading,
 } from '/assets/js/core.js';
 
 const state = {
@@ -64,17 +65,62 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
 }
 
 /* ============================ BOOT ============================ */
+let viewGuard = null;
+
 (async function boot() {
-  const user = await requireAuth('user');
+  await null; // let the rest of this file load before anything is drawn
+  // draw straight away from what was last on screen; the server confirms behind it
+  const remembered = store.token ? peek('/auth/me')?.user : null;
+  const quick = remembered?.role === 'user' && remembered.status !== 'suspended';
+  if (quick) start(remembered);
+  // ask for everything the first screen needs at the same time, not one after another
+  else if (store.token) ['/me/dashboard', '/config'].forEach((p) => api(p, { silent: true, fresh: true }).catch(() => {}));
+
+  const user = await requireAuth('user', { background: quick });
   if (!user) return;
+  // suspended accounts get nothing but the support screen
+  if (user.status === 'suspended') {
+    if (quick) { location.reload(); return; }
+    state.user = user;
+    showLockout(user);
+    return;
+  }
+  if (!quick) start(user);
+  else { state.user = { ...state.user, ...user }; state.currency = user.currency || state.currency; paintIdentity(); applyAccountState(); }
+
+  api('/config', { silent: true, fresh: true }).then((cfg) => { state.cfg = cfg; }).catch(() => {});
+  pollQuotes();
+  await refresh();
+
+  setInterval(pollQuotes, 5000);
+  setInterval(() => { if (!document.hidden && (active === 'trade' || live?.positions.length)) pollLive(); }, 4000);
+  setInterval(refresh, 12000);
+  // refresh the moment the user returns to the tab, so an admin balance
+  // change / approval shows up straight away
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  window.addEventListener('focus', refresh);
+
+  // fetch the other pages ahead of time, so they open the moment they are clicked
+  let warmTimer = setTimeout(warmUp, 1200);
+  window.addEventListener('mt5:cleared', () => { clearTimeout(warmTimer); warmTimer = setTimeout(warmUp, 4000); });
+})();
+
+const warmUp = () => prefetch([
+  '/trades', '/wallet/info', '/me/transactions?limit=200', '/me/transactions?type=deposit&limit=50',
+  '/me/transactions?type=withdrawal&limit=50', '/plans', '/investments', '/me/portfolio', '/me/ai-bot',
+  '/me/notifications', '/me/profile', '/wallets', '/kyc', '/me/referrals', '/auth/login-history',
+]);
+
+function start(user) {
   state.user = user;
   state.currency = user.currency || 'USD';
-  // suspended accounts get nothing but the support screen
-  if (user.status === 'suspended') { showLockout(user); return; }
+  state.cfg = peek('/config');
+  state.dashboard = peek('/me/dashboard');
+  try { state.quotes = JSON.parse(sessionStorage.getItem('mt5_quotes')) || []; } catch { /* */ }
   paintIdentity();
   applyAccountState();
   mountLiveChat();
-  showBalance(user.balance ?? 0);
+  showBalance(state.dashboard?.summary.balance ?? user.balance ?? 0);
 
   const toggleSidebar = (force) => {
     const s = $('#sidebar');
@@ -88,22 +134,19 @@ async function mountChart(containerId, symbol, { interval = '60', tall = false }
   $('#sidebar-backdrop')?.addEventListener('click', () => toggleSidebar(false));
   $$('#nav .side-link').forEach((l) => l.addEventListener('click', () => go(l.dataset.view)));
   wireBell();
+  viewGuard = keepViewFresh(() => {
+    if (active === 'trade') loadTrades();
+    else if (active !== 'overview' && active !== 'support') renderers[active]?.();
+  });
 
   const initial = location.hash.slice(1);
   go(document.getElementById(`view-${initial}`) ? initial : 'overview');
-
-  try { state.cfg = await api('/config', { silent: true }); } catch { /* */ }
-  await refresh();
-  if (active === 'overview' && renderers.overview) renderers.overview();
-
-  setInterval(pollQuotes, 5000);
-  setInterval(() => { if (!document.hidden && (active === 'trade' || live?.positions.length)) pollLive(); }, 4000);
-  setInterval(refresh, 12000);
-  // refresh the moment the user returns to the tab, so an admin balance
-  // change / approval shows up straight away
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-  window.addEventListener('focus', refresh);
-})();
+  if (state.dashboard) {
+    paintBell(state.dashboard.unreadNotifications, state.dashboard.notifications);
+    paintNotifBar(state.dashboard.notifications);
+  }
+  pollLive();
+}
 
 /* ---- frozen (read-only) / suspended (support only) ---- */
 let bootStatus = null;
@@ -168,10 +211,11 @@ function paintIdentity() {
 async function refresh() {
   try {
     // keep the account record (name, balance, currency) current
-    const me = await api('/auth/me', { silent: true });
+    const [me, d] = await Promise.all([
+      api('/auth/me', { silent: true, fresh: true }),
+      api('/me/dashboard', { silent: true, fresh: true }),
+    ]);
     if (me?.user) { state.user = { ...state.user, ...me.user }; state.currency = me.user.currency || state.currency; paintIdentity(); applyAccountState(); }
-
-    const d = await api('/me/dashboard', { silent: true });
     state.dashboard = d;
     state.currency = d.profile?.currency || state.currency;
     if (d.profile) state.user = { ...state.user, ...d.profile };
@@ -183,10 +227,10 @@ async function refresh() {
     showPopups(d.popups);
     if (active === 'overview') {
       if (!$('#ov-stats')) renderers.overview(); // first successful load
-      paintDashHero(); paintMiniMarket(); paintOvStats();
+      paintDashHero(); paintMiniMarket(); paintOvStats(); paintOvLists();
     }
-    if (active === 'portfolio' && renderers.portfolio) renderers.portfolio();
-    if (active === 'aibot' && renderers.aibot) renderers.aibot();
+    // live pages redraw themselves, but never while you are in the middle of using them
+    if ((active === 'portfolio' || active === 'aibot') && !viewGuard?.busy()) renderers[active]?.();
   } catch { /* auth guard handles session loss */ }
 }
 
@@ -213,24 +257,30 @@ function countTo(node, value) {
   node._raf = requestAnimationFrame(step);
 }
 
-/** Top-bar balance: live (cash + open positions) while trading, the settled cash balance otherwise. */
-function showBalance(value, isLive = false) {
-  const label = $('#balance-label');
-  if (label) label.textContent = isLive ? 'Live balance' : 'Available balance';
+/** Available balance: your cash, plus or minus what your open trades are winning or losing right now. */
+function available() {
+  if (live?.positions.length) return Math.max(0, live.balance + live.openPnl);
+  return Number(state.dashboard?.summary.balance ?? state.user?.balance ?? 0);
+}
+
+function showBalance(value) {
   countTo($('#balance'), Number(value) || 0);
 }
 
 function paintLive() {
   if (!live) return;
   const trading = live.positions.length > 0;
-  showBalance(trading ? live.equity : live.balance, trading);
+  const free = trading ? available() : live.balance;
+  showBalance(free);
+  countTo($('#hero-bal'), free);
+  countTo($('#ov-available'), free);
   const chip = $('#live-chip');
   if (!chip) return;
   countTo($('#live-equity'), trading ? live.equity : live.balance);
   const pnl = $('#live-pnl');
   pnl.textContent = trading ? `${live.openPnl >= 0 ? '▲ +' : '▼ '}${C(live.openPnl)}` : 'No open trades';
   pnl.className = `live-pnl ${!trading ? 'faint' : live.openPnl >= 0 ? 'up' : 'down'}`;
-  $('#live-free').textContent = C(live.balance);
+  countTo($('#live-free'), free);
   chip.classList.toggle('winning', trading && live.openPnl > 0);
   chip.classList.toggle('losing', trading && live.openPnl < 0);
   // keep the open-positions table moving too
@@ -253,53 +303,78 @@ async function pollLive() {
     paintLive();
     // a position was opened or closed elsewhere (admin desk, another tab) → redraw the tables
     const after = live.positions.map((p) => p.id).sort().join();
-    if (before !== undefined && before !== after && active === 'trade') await loadTrades();
+    if (before !== undefined && before !== after && active === 'trade') await loadTrades(true);
   } catch { /* next tick */ } finally { liveBusy = false; }
 }
 
 function paintDashHero() {
   const host = $('#dash-hero');
-  if (active !== 'overview') { host.innerHTML = ''; return; }
+  const show = active === 'overview';
+  host.classList.toggle('hidden', !show);
+  const playing = host.querySelector('video');
+  if (!show) { playing?.pause(); return; }
+  playing?.play().catch(() => {});
   const u = state.user || {};
   const d = state.dashboard;
   const firstName = u.firstName || (u.name || '').split(' ')[0] || u.email || 'there';
   const kyc = d?.profile?.kycStatus || u.kycStatus || 'unverified';
   const acct = d?.profile?.accountType || u.accountType || 'Account';
-  const balance = d ? d.summary.balance : (u.balance ?? 0);
   const invested = d ? d.summary.activeInvested : 0;
   const roi = d ? d.summary.totalRoiEarned : 0;
-  host.innerHTML = `
+  if (!host.querySelector('.dash-hero')) {
+    host.innerHTML = `
     <div class="dash-hero">
-      <video autoplay muted loop playsinline><source src="/assets/video/dashboard.mp4" type="video/mp4" /></video>
       <div class="veil"></div>
       <div class="inner">
         <div>
           <div class="muted" style="font-size:12.5px;text-transform:uppercase;letter-spacing:.6px">Good to see you</div>
-          <h2>${firstName}</h2>
-          <div class="chips">
-            <span class="pill ${kyc === 'verified' ? 'up' : 'warn'}">${kyc === 'verified' ? '✓ Verified' : 'Verify identity'}</span>
-            <span class="pill">${acct}</span>
-            <span class="pill dot up">Desk live</span>
-          </div>
+          <h2 id="hero-name"></h2>
+          <div class="chips" id="hero-chips"></div>
         </div>
         <div style="text-align:right">
           <div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">Available balance</div>
-          <div class="bal">${C(balance)}</div>
-          <div class="muted" style="font-size:12px">${C(invested)} invested · ${C(roi)} ROI earned</div>
+          <div class="bal notranslate" id="hero-bal"></div>
+          <div class="muted" style="font-size:12px" id="hero-sub"></div>
         </div>
       </div>
     </div>`;
+    addHeroVideo(host.firstElementChild);
+  }
+  $('#hero-name').textContent = firstName;
+  $('#hero-chips').innerHTML = `
+    <span class="pill ${kyc === 'verified' ? 'up' : 'warn'}">${kyc === 'verified' ? '✓ Verified' : 'Verify identity'}</span>
+    <span class="pill">${acct}</span>
+    <span class="pill dot up">Desk live</span>`;
+  $('#hero-sub').textContent = `${C(invested)} invested · ${C(roi)} ROI earned`;
+  countTo($('#hero-bal'), available());
+}
+
+/** The background video is decoration: it starts after the page is usable, and not on slow or data-saving links. */
+function addHeroVideo(banner) {
+  const net = navigator.connection;
+  if (net?.saveData || /2g/.test(net?.effectiveType || '')) return;
+  setTimeout(() => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.autoplay = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.src = '/assets/video/dashboard.mp4';
+    banner.prepend(video);
+  }, 2500);
 }
 
 async function pollQuotes() {
   try {
     state.quotes = await api('/market/quotes', { silent: true });
+    try { sessionStorage.setItem('mt5_quotes', JSON.stringify(state.quotes)); } catch { /* */ }
     if (active === 'trade') paintQuotes();
     if (active === 'overview') paintMiniMarket();
   } catch { /* */ }
 }
 
 function go(view) {
+  viewGuard?.reset();
   active = view;
   location.hash = view;
   $$('#nav .side-link').forEach((l) => l.classList.toggle('active', l.dataset.view === view));
@@ -439,7 +514,7 @@ function wireTxRows(root) {
 }
 async function openTx(id) {
   let t;
-  try { t = await api(`/me/transactions/${id}`, { silent: true }); } catch { return; }
+  try { t = await withLoading(api(`/me/transactions/${id}`, { silent: true })); } catch { return; }
   const rows = [
     ['Reference', t.id],
     ['Type', txLabel(t)],
@@ -513,6 +588,7 @@ async function postForm(path, fields, files, fileField) {
   const res = await fetch(`/api${path}`, { method: 'POST', headers, credentials: 'include', body: fd });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.ok === false) { toast(json?.error?.message || 'Upload failed', 'error'); throw new Error('form'); }
+  clearCache();
   return json.data;
 }
 
@@ -521,9 +597,9 @@ const renderers = {};
 
 /* ---- OVERVIEW ---- */
 renderers.overview = () => {
-  const d = state.dashboard; if (!d) return;
-  const s = d.summary;
+  const d = state.dashboard;
   const v = $('#view-overview');
+  if (!d) { v.innerHTML = '<div class="empty">Loading your account…</div>'; return; }
   v.innerHTML = `
     ${d.profile.kycStatus !== 'verified' ? `<div class="notif-bar warning"><span class="ico">🪪</span><div>Verify your identity to unlock withdrawals. <a style="color:var(--brand);cursor:pointer" data-goto="verification">Start verification →</a></div></div>` : ''}
     <div id="ov-stats"></div>
@@ -553,12 +629,11 @@ renderers.overview = () => {
       <div class="card">
         <div class="between"><h3>Recent transactions</h3><button class="btn sm ghost" data-goto="transactions">View all</button></div>
         <div class="table-wrap mt-2"><table><thead><tr><th>Type</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
-        <tbody id="ov-tx">${d.recentTransactions.map((t) => txRow(t)).join('') || '<tr><td colspan="4" class="empty">No activity yet</td></tr>'}</tbody></table></div>
+        <tbody id="ov-tx"></tbody></table></div>
       </div>
     </div>`;
   paintOvStats();
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => go(b.dataset.goto)));
-  wireTxRows(v);
 
   const symSel = $('#ov-chart-sym');
   const syms = state.quotes.length ? state.quotes.map((q) => q.symbol) : Object.keys(TV_SYMBOLS);
@@ -568,6 +643,14 @@ renderers.overview = () => {
   symSel.addEventListener('change', drawOv);
   drawOv();
 
+  paintOvLists();
+  paintMiniMarket();
+};
+
+function paintOvLists() {
+  const d = state.dashboard; if (!d || !$('#ov-active')) return;
+  $('#ov-tx').innerHTML = d.recentTransactions.map((t) => txRow(t)).join('') || '<tr><td colspan="4" class="empty">No activity yet</td></tr>';
+  wireTxRows($('#ov-tx'));
   $('#ov-active').innerHTML = d.investments.length
     ? d.investments.map((i) => `
       <div style="padding:12px 0;border-bottom:1px solid var(--border)">
@@ -576,8 +659,7 @@ renderers.overview = () => {
         <div class="between faint mt-1" style="font-size:12px"><span>${i.progressPercent}% · ${i.payoutsCount} payouts</span><span>+${C(i.accruedTotal)} earned</span></div>
       </div>`).join('')
     : '<div class="empty">No active investments yet.</div>';
-  paintMiniMarket();
-};
+}
 
 function paintOvStats() {
   const box = $('#ov-stats'); const d = state.dashboard; if (!box || !d) return;
@@ -585,7 +667,7 @@ function paintOvStats() {
   box.innerHTML = `
     ${sectionLabel('Snapshot')}
     <div class="grid cols-4">
-      ${statCard('Available balance', C(s.balance))}
+      ${statCard('Available balance', `<span id="ov-available" class="notranslate" data-value="${available()}">${C(available())}</span>`)}
       ${statCard('Active investments', C(s.activeInvested), `${s.activeInvestments} running`)}
       ${statCard('ROI earned', C(s.totalRoiEarned), 'paid to wallet', 'up')}
       ${statCard('Pending deposits', C(s.pendingDeposits), 'awaiting approval', s.pendingDeposits ? 'warn' : '')}
@@ -888,7 +970,7 @@ renderers.trade = async () => {
         </div>
         <div class="live-side">
           <div class="live-pnl faint notranslate" id="live-pnl">No open trades</div>
-          <div class="live-cap">Free: <span class="notranslate" id="live-free">${C(bal)}</span></div>
+          <div class="live-cap">Available: <span class="notranslate" id="live-free">${C(bal)}</span></div>
         </div>
       </div>
     </div>
@@ -953,7 +1035,7 @@ renderers.trade = async () => {
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => go(b.dataset.goto)));
   mountChart('tv-chart', sel.value, { interval: '60', tall: true });
   document.documentElement.style.setProperty('--topbar-h', `${$('.topbar')?.offsetHeight || 70}px`);
-  paintQuotes(); await loadTrades(); estMargin(); await pollLive();
+  paintQuotes(); estMargin(); await Promise.all([loadTrades(), pollLive()]);
 };
 
 function estMargin() {
@@ -973,8 +1055,9 @@ function paintQuotes() {
   }).join('');
   body.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => { const sel = $('#t-symbol'); sel.value = b.dataset.pick; sel.dispatchEvent(new Event('change')); }));
 }
-async function loadTrades() {
-  let trades; try { trades = await api('/trades', { silent: true }); } catch { return; }
+async function loadTrades(fresh = false) {
+  let trades; try { trades = await api('/trades', { silent: true, fresh }); } catch { return; }
+  if (!$('#open-body')) return;
   const open = trades.filter((t) => t.status === 'open');
   const hist = trades.filter((t) => t.status === 'closed');
   $('#open-body').innerHTML = open.length ? open.map((t) => `<tr data-trade="${t.id}">
@@ -1135,7 +1218,7 @@ renderers.withdraw = async () => {
     ${!kycOk ? `<div class="notif-bar danger"><span class="ico">⚠️</span><div>Identity verification is required before withdrawing. <a style="color:var(--brand);cursor:pointer" data-goto="verification">Verify now →</a></div></div>` : ''}
     <div class="grid cols-2">
       <div class="card">
-        <div class="kv"><span class="k">Available balance</span><span class="mono">${C(s.balance)}</span></div>
+        <div class="kv"><span class="k">Available to withdraw</span><span class="mono">${C(s.balance)}</span></div>
         <div class="kv"><span class="k">Pending withdrawals</span><span class="mono">${C(s.pendingWithdrawals)}</span></div>
         <div class="kv"><span class="k">Total withdrawn</span><span class="mono">${C(s.totalWithdrawn)}</span></div>
 

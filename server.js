@@ -5,10 +5,23 @@ import { startScheduler } from './src/jobs/scheduler.js';
 import { startWatchdog } from './src/utils/watchdog.js';
 import { closeDatabase } from './src/db/client.js';
 
+/**
+ * Render's free plan puts the service to sleep after 15 quiet minutes, and the next visitor then waits for it to
+ * start up again. A request to our own public address every 10 minutes counts as traffic and keeps it awake.
+ */
+function keepAwake() {
+  const url = process.env.RENDER_EXTERNAL_URL;
+  if (config.env !== 'production' || !url) return;
+  setInterval(() => {
+    fetch(`${url}/api/health`, { signal: AbortSignal.timeout(20000) }).catch(() => {});
+  }, 10 * 60 * 1000).unref();
+}
+
 async function main() {
   const app = createApp();
   startScheduler();
   if (config.env === 'production') startWatchdog();
+  keepAwake();
 
   const server = app.listen(config.port, () => {
     const { port } = server.address();

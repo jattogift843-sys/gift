@@ -1,16 +1,58 @@
 import {
   api, toast, $, $$, el, requireAuth, logout, modal, confirmDialog, promptDialog,
   fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat,
+  store, peek, prefetch, keepViewFresh, withLoading,
 } from '/assets/js/core.js';
 
 const state = { admin: null, base: 'USD', cfg: null, quotes: [] };
 const C = (n) => fmtMoney(n, state.base);
 let active = 'overview';
 
+let viewGuard = null;
+
 (async function boot() {
-  const user = await requireAuth('admin');
+  await null; // let the rest of this file load before anything is drawn
+  // draw straight away from what was last on screen; the server confirms behind it
+  const remembered = store.token ? peek('/auth/me')?.user : null;
+  const quick = remembered?.role === 'admin';
+  if (quick) start(remembered);
+  else if (store.token) ['/admin/stats', '/admin/activity', '/config', '/admin/settings'].forEach((p) => api(p, { silent: true, fresh: true }).catch(() => {}));
+
+  const user = await requireAuth('admin', { background: quick });
   if (!user) return;
+  if (!quick) start(user);
+
+  loadBasics();
+  pollBadges();
+  setInterval(pollBadges, 15000);
+
+  // fetch the other pages ahead of time, so they open the moment they are clicked
+  let warmTimer = setTimeout(warmUp, 1200);
+  window.addEventListener('mt5:cleared', () => { clearTimeout(warmTimer); warmTimer = setTimeout(warmUp, 4000); });
+})();
+
+const warmUp = () => prefetch([
+  '/admin/users?limit=200', '/admin/requests', '/admin/users/pending', '/admin/transactions?limit=300',
+  '/admin/kyc?status=all', '/admin/stats', '/admin/activity', '/admin/investments?limit=200', '/admin/trades?limit=200',
+  '/admin/robots', '/admin/wallets', '/admin/plans', '/admin/settings', '/admin/popups', '/admin/testimonials',
+  '/admin/emails', '/me/profile', '/admin/support',
+]);
+
+/** Currency, country lists and desk prices — loaded together, without holding up the page. */
+async function loadBasics() {
+  const before = state.base;
+  const [cfg, settings, quotes] = await Promise.all(['/config', '/admin/settings', '/market/quotes']
+    .map((p) => api(p, { silent: true, fresh: true }).catch(() => null)));
+  if (cfg) state.cfg = cfg;
+  if (quotes) state.quotes = quotes;
+  if (settings) state.base = settings.baseCurrency || 'USD';
+  if (state.base !== before && !viewGuard?.busy()) renderers[active]?.();
+}
+
+function start(user) {
   state.admin = user;
+  state.cfg = peek('/config');
+  state.base = peek('/admin/settings')?.baseCurrency || 'USD';
   $('#admin-name').textContent = user.name;
   const toggleSidebar = (force) => {
     const s = $('#sidebar');
@@ -24,17 +66,12 @@ let active = 'overview';
   $('#sidebar-backdrop')?.addEventListener('click', () => toggleSidebar(false));
   $('#run-accrual').addEventListener('click', runAccrual);
   $$('#nav .side-link').forEach((l) => l.addEventListener('click', () => go(l.dataset.view)));
-  try {
-    state.cfg = await api('/config', { silent: true });
-    state.base = (await api('/admin/settings', { silent: true })).baseCurrency || 'USD';
-    state.quotes = await api('/market/quotes', { silent: true });
-  } catch { /* */ }
-  await pollBadges();
+  viewGuard = keepViewFresh(() => renderers[active]?.());
   go(document.getElementById(`view-${location.hash.slice(1)}`) ? location.hash.slice(1) : 'overview');
-  setInterval(pollBadges, 15000);
-})();
+}
 
 function go(view) {
+  viewGuard?.reset();
   active = view;
   location.hash = view;
   $$('#nav .side-link').forEach((l) => l.classList.toggle('active', l.dataset.view === view));
@@ -47,7 +84,7 @@ function go(view) {
 let lastSupport = null;
 async function pollBadges() {
   try {
-    const s = await api('/admin/stats', { silent: true });
+    const s = await api('/admin/stats', { silent: true, fresh: true });
     const set = (id, n) => { const b = $(id); b.textContent = n; b.classList.toggle('hidden', !n); };
     set('#b-users', s.pending.users);
     set('#b-req', s.pending.deposits + s.pending.withdrawals);
@@ -173,7 +210,7 @@ async function handleReq({ act, type, id }) {
 
 /* ---------------- transaction detail (admin, editable) ---------------- */
 async function openTx(id, editable = false) {
-  let t; try { t = await api(`/admin/transactions/${id}`, { silent: true }); } catch { return; }
+  let t; try { t = await withLoading(api(`/admin/transactions/${id}`, { silent: true })); } catch { return; }
   const rows = [
     ['Reference', t.id], ['User', `${t.user?.name || ''} (${t.user?.email || ''})`],
     ['Type', t.type], ['Amount', C(t.amount)], ['Status', `<span class="tag ${t.status}">${t.status}</span>`],
@@ -313,7 +350,14 @@ renderers.users = async () => {
 };
 
 async function openUser(id) {
-  let d; try { d = await api(`/admin/users/${id}`, { silent: true }); } catch { return; }
+  let d;
+  try {
+    d = await withLoading((async () => {
+      if (!state.cfg) state.cfg = await api('/config', { silent: true });
+      if (!state.quotes.length) state.quotes = await api('/market/quotes', { silent: true });
+      return api(`/admin/users/${id}`, { silent: true });
+    })(), 'Loading user…');
+  } catch { return toast('Could not load this user — please try again', 'error'); }
   const p = d.profile;
   const cfg = state.cfg;
   const box = el('div');

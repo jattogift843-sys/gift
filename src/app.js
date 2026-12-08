@@ -6,6 +6,7 @@ import api from './routes/index.js';
 import { notFoundHandler, errorHandler } from './middleware/error.js';
 import { pingDb } from './db/client.js';
 import { noteTimeout } from './utils/watchdog.js';
+import { pages, sendPage, assetHeaders } from './utils/pages.js';
 
 /**
  * Cross-origin support. Only active when CORS_ORIGINS is set — used when the
@@ -25,10 +26,6 @@ function cors(req, res, next) {
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   return next();
 }
-
-const mp4Cache = (res, filePath) => {
-  if (filePath.endsWith('.mp4')) res.setHeader('Cache-Control', 'public, max-age=86400');
-};
 
 export function createApp() {
   const app = express();
@@ -86,13 +83,14 @@ export function createApp() {
    * `npm start` gives a working whole. `frontend/site` wins any path it has;
    * `frontend/app` serves what's left (its HTML entry points + app-only assets).
    * ---------------------------------------------------------------------- */
-  app.use(express.static(config.paths.site, { extensions: ['html'], setHeaders: mp4Cache }));
-  app.use(express.static(config.paths.app, { extensions: ['html'], setHeaders: mp4Cache }));
+  app.use(pages);
+  app.use(express.static(config.paths.site, { extensions: ['html'], setHeaders: assetHeaders }));
+  app.use(express.static(config.paths.app, { extensions: ['html'], setHeaders: assetHeaders }));
 
   // unknown non-API GET → the public-site landing page
   app.get(/^\/(?!api\/).*/, (req, res, next) => {
     if (req.method !== 'GET') return next();
-    return res.sendFile(path.join(config.paths.site, 'index.html'));
+    return sendPage(res, path.join(config.paths.site, 'index.html'));
   });
 
   app.use('/api', notFoundHandler);
