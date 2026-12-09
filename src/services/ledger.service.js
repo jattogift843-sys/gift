@@ -25,7 +25,7 @@ export async function decorateTransaction(tx) {
   return {
     ...tx,
     proofFiles: await filesByIds(tx.meta?.proofFileIds || []),
-    user: user ? { id: user.id, name: `${user.firstName} ${user.lastName}`, email: user.email } : null,
+    user: user ? { id: user.id, name: `${user.firstName} ${user.lastName}`, email: user.email, currency: user.currency } : null,
   };
 }
 

@@ -70,7 +70,7 @@ export async function recentActivity(limit = 12) {
       amount: t.amount,
       status: t.status,
       createdAt: t.createdAt,
-      user: u ? { name: `${u.firstName} ${u.lastName}`.trim() || u.email, email: u.email } : null,
+      user: u ? { name: `${u.firstName} ${u.lastName}`.trim() || u.email, email: u.email, currency: u.currency } : null,
     };
   }));
 }

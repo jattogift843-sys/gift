@@ -79,7 +79,7 @@ export async function listKycForReview(status = 'all') {
     return {
       ...decorated,
       reviewerName: reviewer ? `${reviewer.firstName} ${reviewer.lastName}` : null,
-      user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email } : { id: k.userId, name: 'Deleted user', email: '—' },
+      user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email, currency: u.currency } : { id: k.userId, name: 'Deleted user', email: '—' },
     };
   }));
 }

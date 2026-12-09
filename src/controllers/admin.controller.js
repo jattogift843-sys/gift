@@ -41,7 +41,7 @@ import {
 const withUser = (rows) =>
   Promise.all(rows.map(async (r) => {
     const u = await db.users.findById(r.userId);
-    return { ...r, user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email } : null };
+    return { ...r, user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email, currency: u.currency } : null };
   }));
 
 /* ---- dashboard ---- */
@@ -134,7 +134,7 @@ export const robotDetail = asyncHandler(async (req, res) => {
   if (!robot) throw notFound('Bot not found');
   const [u, trades] = await Promise.all([db.users.findById(robot.userId), robotTrades(robot.id)]);
   ok(res, {
-    robot: { ...decorateRobot(robot), user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email } : null },
+    robot: { ...decorateRobot(robot), user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email, currency: u.currency } : null },
     trades: trades.slice(0, 200),
   });
 });

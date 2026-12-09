@@ -330,6 +330,6 @@ export async function pendingRequests() {
   rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   return Promise.all(rows.map(async (t) => {
     const u = await db.users.findById(t.userId);
-    return { ...t, user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email } : null };
+    return { ...t, user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email, currency: u.currency } : null };
   }));
 }

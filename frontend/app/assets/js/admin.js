@@ -27,7 +27,8 @@ function api(path, opts = {}) {
 const peek = (path) => safe(rawPeek(path));
 
 const state = { admin: null, base: 'USD', cfg: null, quotes: [] };
-const C = (n) => fmtMoney(n, state.base);
+const money = (n, cur) => { try { return fmtMoney(n, cur || state.base); } catch { return fmtMoney(n, state.base); } };
+const C = (n, cur) => money(n, cur);
 let active = 'overview';
 
 let viewGuard = null;
@@ -166,7 +167,7 @@ renderers.overview = async () => {
     </div>
     <div class="card mt-3"><h3>Recent activity</h3>
       <div class="table-wrap mt-2"><table><thead><tr><th>User</th><th>Type</th><th>Amount</th><th>Status</th><th>When</th></tr></thead>
-      <tbody>${act.map((a) => `<tr><td>${a.user?.name || '—'}<div class="faint" style="font-size:11px">${a.user?.email || ''}</div></td><td>${a.type.replace('_', ' ')}</td><td class="mono">${C(a.amount)}</td><td><span class="tag ${a.status}">${a.status}</span></td><td class="faint">${timeAgo(a.createdAt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nothing yet</td></tr>'}</tbody></table></div>
+      <tbody>${act.map((a) => `<tr><td>${a.user?.name || '—'}<div class="faint" style="font-size:11px">${a.user?.email || ''}</div></td><td>${a.type.replace('_', ' ')}</td><td class="mono">${C(a.amount, a.user?.currency)}</td><td><span class="tag ${a.status}">${a.status}</span></td><td class="faint">${timeAgo(a.createdAt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nothing yet</td></tr>'}</tbody></table></div>
     </div>`;
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => go(b.dataset.goto)));
 };
@@ -208,7 +209,7 @@ function reqRow(t) {
   return `<tr>
     <td class="clickable" data-tx="${t.id}"><b>${t.user?.name || '—'}</b><div class="faint" style="font-size:11px">${t.user?.email || ''}</div></td>
     <td><span class="tag ${t.type === 'deposit' ? 'approved' : 'pending'}">${t.type}</span></td>
-    <td class="mono">${C(t.amount)}${t.meta?.fee ? `<div class="faint" style="font-size:11px">fee ${C(t.meta.fee)} → net ${C(t.meta.netAmount)}</div>` : ''}</td>
+    <td class="mono">${C(t.amount, t.user?.currency)}${t.meta?.fee ? `<div class="faint" style="font-size:11px">fee ${C(t.meta.fee, t.user?.currency)} → net ${C(t.meta.netAmount, t.user?.currency)}</div>` : ''}</td>
     <td>${t.method || '—'}${t.meta?.bank ? `<div class="faint" style="font-size:11px">🏦 ${t.meta.bank.bankName}, ${t.meta.bank.bankCountry} · ${t.meta.bank.accountNumber}<br>SWIFT/Routing ${t.meta.bank.swift} · <b>Click to view full details</b></div>` : `<div class="faint" style="font-size:11px;word-break:break-all">${t.meta?.destination || t.reference || ''}</div>`}${t.meta?.proofFileIds?.length ? `<span class="pill">📎 ${t.meta.proofFileIds.length} proof</span>` : ''}</td>
     <td class="faint nowrap">${fmtDate(t.createdAt)}</td>
     <td class="nowrap">
@@ -235,6 +236,7 @@ async function handleReq({ act, type, id }) {
 /* ---------------- transaction detail (admin, editable) ---------------- */
 async function openTx(id, editable = false) {
   let t; try { t = await withLoading(api(`/admin/transactions/${id}`, { silent: true })); } catch { return; }
+  const C = (n) => money(n, t.user?.currency);
   const rows = [
     ['Reference', t.id], ['User', `${t.user?.name || ''} (${t.user?.email || ''})`],
     ['Type', t.type], ['Amount', C(t.amount)], ['Status', `<span class="tag ${t.status}">${t.status}</span>`],
@@ -370,7 +372,7 @@ renderers.users = async () => {
       const body = $('#u-body');
       body.innerHTML = data.length ? data.map((u) => `<tr class="clickable" data-user="${u.id}">
         <td><b>${u.name}</b><div class="faint" style="font-size:11px">${u.email}</div></td>
-        <td class="mono">${C(u.balance)}</td><td class="mono">${C(u.summary.activeInvested)}</td><td class="mono up">${C(u.summary.totalRoiEarned)}</td>
+        <td class="mono">${C(u.balance, u.currency)}</td><td class="mono">${C(u.summary.activeInvested, u.currency)}</td><td class="mono up">${C(u.summary.totalRoiEarned, u.currency)}</td>
         <td><span class="tag ${u.kycStatus}">${u.kycStatus}</span></td><td><span class="tag ${u.status}">${u.status}</span></td>
         <td class="faint nowrap">${fmtDay(u.createdAt)}</td><td><button class="btn sm ghost">Manage</button></td></tr>`).join('') : '<tr><td colspan="8" class="empty">No users</td></tr>';
       body.querySelectorAll('[data-user]').forEach((r) => r.addEventListener('click', () => openUser(r.dataset.user)));
@@ -394,6 +396,7 @@ async function openUser(id) {
     })(), 'Loading user…');
   } catch { return toast('Could not load this user — please try again', 'error'); }
   const p = d.profile;
+  const C = (n) => money(n, p.currency);
   const cfg = state.cfg;
   const box = el('div');
   const ta = d.tradingAccount || {};
@@ -638,7 +641,7 @@ renderers.transactions = async () => {
       const body = $('#t-body');
       body.innerHTML = data.length ? data.map((t) => `<tr class="clickable" data-tx="${t.id}">
         <td>${t.user?.name || '—'}<div class="faint" style="font-size:11px">${t.user?.email || ''}</div></td>
-        <td>${t.type.replace('_', ' ')}</td><td class="mono">${C(t.amount)}</td><td><span class="tag ${t.status}">${t.status}</span></td>
+        <td>${t.type.replace('_', ' ')}</td><td class="mono">${C(t.amount, t.user?.currency)}</td><td><span class="tag ${t.status}">${t.status}</span></td>
         <td class="faint nowrap">${fmtDate(t.createdAt)}</td></tr>`).join('') : '<tr><td colspan="5" class="empty">Nothing</td></tr>';
       body.querySelectorAll('[data-tx]').forEach((r) => r.addEventListener('click', () => openTx(r.dataset.tx, true)));
     } catch { if (mine === latest) $('#t-body').innerHTML = '<tr><td colspan="5" class="empty">Could not load transactions. Pick a tab to retry.</td></tr>'; }
@@ -659,7 +662,7 @@ renderers.investments = async () => {
     <div class="card"><div class="table-wrap"><table><thead><tr><th>User</th><th>Plan</th><th>Amount</th><th>ROI earned</th><th>Progress</th><th>Status</th><th>Ends</th><th></th></tr></thead>
     <tbody>${res.data.map((i) => `<tr>
       <td>${i.user?.name || '—'}<div class="faint" style="font-size:11px">${i.user?.email || ''}</div></td>
-      <td>${i.planName}</td><td class="mono">${C(i.amount)}</td><td class="mono up">+${C(i.accruedTotal)}</td>
+      <td>${i.planName}</td><td class="mono">${C(i.amount, i.user?.currency)}</td><td class="mono up">+${C(i.accruedTotal, i.user?.currency)}</td>
       <td><div class="progress" style="width:80px"><span style="width:${i.progressPercent}%"></span></div></td>
       <td><span class="tag ${i.status}">${i.status}</span></td><td class="faint nowrap">${fmtDay(i.endsAt)}</td>
       <td>${i.status === 'active' ? `<button class="btn sm danger" data-cancel="${i.id}">Cancel</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No investments</td></tr>'}</tbody></table></div></div>`;
@@ -679,7 +682,7 @@ renderers.trades = async () => {
     <tbody>${res.data.map((t) => `<tr>
       <td>${t.user?.name || '—'}</td><td class="mono">${t.symbol}</td><td>${t.side}</td><td class="mono">${fmtNum(t.lots, 2)}</td>
       <td class="mono">${fmtNum(t.entryPrice, 5)}</td><td class="mono">${fmtNum(t.status === 'open' ? t.livePrice : t.exitPrice, 5)}</td>
-      <td class="mono ${(t.status === 'open' ? t.livePnl : t.pnl) >= 0 ? 'up' : 'down'}">${C(t.status === 'open' ? t.livePnl : t.pnl)}</td>
+      <td class="mono ${(t.status === 'open' ? t.livePnl : t.pnl) >= 0 ? 'up' : 'down'}">${C(t.status === 'open' ? t.livePnl : t.pnl, t.user?.currency)}</td>
       <td><span class="tag ${t.status}">${t.status}</span></td>
       <td>${t.status === 'open' ? `<button class="btn sm danger" data-close="${t.id}">Force close</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No trades</td></tr>'}</tbody></table></div></div>`;
   v.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', async () => {
@@ -698,9 +701,9 @@ renderers.robots = async () => {
   const rowHtml = (r) => `<tr data-open="${r.id}" style="cursor:pointer">
     <td>${r.user?.name || '—'}<div class="faint" style="font-size:11px">${r.user?.email || ''}</div></td>
     <td>${r.durationDays}d · ${r.profitTargetPercent}%</td>
-    <td class="mono">${C(r.stake)}</td>
-    <td class="mono">${C(r.targetProfit)}</td>
-    <td class="mono ${r.stats.netPnl >= 0 ? 'up' : 'down'}">${C(r.stats.netPnl)} <span class="faint">(${r.currentProfitPercent}%)</span></td>
+    <td class="mono">${C(r.stake, r.user?.currency)}</td>
+    <td class="mono">${C(r.targetProfit, r.user?.currency)}</td>
+    <td class="mono ${r.stats.netPnl >= 0 ? 'up' : 'down'}">${C(r.stats.netPnl, r.user?.currency)} <span class="faint">(${r.currentProfitPercent}%)</span></td>
     <td>${r.stats.trades} <span class="faint">(${r.stats.wins}W/${r.stats.losses}L)</span></td>
     <td>${r.status === 'active' ? `${r.timeProgressPercent}% · ends ${fmtDay(r.endsAt)}` : `<span class="faint">${r.completionReason || ''} ${r.completedAt ? fmtDay(r.completedAt) : ''}</span>`}</td>
     <td><span class="tag ${r.status === 'active' ? 'active' : 'closed'}">${r.status}</span></td>
@@ -730,6 +733,7 @@ renderers.robots = async () => {
 async function openRobot(id) {
   let d; try { d = await api(`/admin/robots/${id}`, { silent: true }); } catch { return; }
   const r = d.robot;
+  const C = (n) => money(n, r.user?.currency);
   const box = el('div');
   const rows = [
     ['User', `${r.user?.name || '—'} (${r.user?.email || ''})`],

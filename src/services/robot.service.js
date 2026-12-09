@@ -29,7 +29,7 @@ export async function getBotConfig() {
 
 async function withUser(r) {
   const u = await db.users.findById(r.userId);
-  return decorate({ ...r, user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email } : null });
+  return decorate({ ...r, user: u ? { id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email, currency: u.currency } : null });
 }
 
 export function decorate(r) {
