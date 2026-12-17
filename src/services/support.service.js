@@ -155,6 +155,7 @@ export async function adminReply(admin, userId, { body, files }) {
     body: (text || 'Support sent you an attachment').slice(0, 160),
     level: 'info',
     meta: { view: 'support' },
+    email: false,
   });
   if ((await getSettings()).emailAlertsEnabled) {
     sendEmail({
@@ -162,6 +163,7 @@ export async function adminReply(admin, userId, { body, files }) {
       subject: 'MT5 Smart Market support replied to you',
       body: `${text || 'Support sent you an attachment.'}\n\nSign in to your account to reply.`,
       category: 'support',
+      alsoNotify: false,
     }).catch(() => {});
   }
   return present(msg);

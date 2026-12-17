@@ -1,4 +1,6 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
+import { config } from '../config/index.js';
 import { db } from '../db/store.js';
 import { signToken } from '../utils/token.js';
 import {
@@ -106,6 +108,14 @@ export async function register(input) {
       meta: { userId: user.id },
     }),
   );
+
+  sendEmail({
+    userId: user.id,
+    subject: 'We received your MT5 Smart Market registration',
+    body: `Hi ${firstName},\n\nThanks for registering with MT5 Smart Market. Your account is waiting for approval from our desk. We will email you as soon as it is approved, and then you can sign in.\n\n— MT5 Smart Market`,
+    category: 'account',
+    alsoNotify: false,
+  }).catch(() => {});
 
   return { pending: true, email: user.email };
 }
@@ -231,6 +241,48 @@ export async function completePasswordReset({ email, securityAnswer, newPassword
   const clean = assertString(newPassword, 'new password', { min: 8, max: 128 });
   await db.users.update(user.id, { passwordHash: await bcrypt.hash(clean, 10) });
   notify(user.id, { type: 'security', title: 'Password reset', body: 'Your password was reset using your security question.', level: 'warning' });
+  return true;
+}
+
+/* ---- forgot password by email code ----
+ * The code is derived from a secret, the account and its current password hash, so nothing is stored: it stops
+ * working the moment the password changes (single use) and expires after 15-30 minutes. */
+const RESET_WINDOW_MS = 15 * 60 * 1000;
+const resetCode = (user, bucket) => {
+  const h = crypto.createHmac('sha256', config.jwt.secret).update(`reset:${user.id}:${user.passwordHash}:${bucket}`).digest();
+  return String(h.readUInt32BE(0) % 1000000).padStart(6, '0');
+};
+
+export async function emailPasswordReset(email) {
+  const user = await getUserByEmail(norm(email));
+  // always answer the same way, so nobody can use this to find out who has an account
+  if (user) {
+    const code = resetCode(user, Math.floor(Date.now() / RESET_WINDOW_MS));
+    sendEmail({
+      userId: user.id,
+      subject: 'Your MT5 Smart Market password reset code',
+      body: `Your password reset code is ${code}\n\nEnter it on the sign-in page to choose a new password. It works for about 15 minutes and only once. If you did not ask for this, ignore this email — your password has not changed.\n\n— MT5 Smart Market`,
+      category: 'account',
+      alsoNotify: false,
+      secret: true,
+    }).catch(() => {});
+  }
+  return { sent: true };
+}
+
+export async function completeEmailPasswordReset({ email, code, newPassword }) {
+  const user = await getUserByEmail(norm(email));
+  const given = String(code || '').trim();
+  const bucket = Math.floor(Date.now() / RESET_WINDOW_MS);
+  const valid = user && /^\d{6}$/.test(given)
+    && [bucket, bucket - 1].some((b) => {
+      const want = Buffer.from(resetCode(user, b));
+      return crypto.timingSafeEqual(want, Buffer.from(given));
+    });
+  if (!valid) throw badRequest('That code is not right or has expired. Ask for a new one.');
+  const clean = assertString(newPassword, 'new password', { min: 8, max: 128 });
+  await db.users.update(user.id, { passwordHash: await bcrypt.hash(clean, 10), updatedAt: nowISO() });
+  notify(user.id, { type: 'security', title: 'Password reset', body: 'Your password was reset using a code sent to your email. If this was not you, contact support immediately.', level: 'warning' });
   return true;
 }
 

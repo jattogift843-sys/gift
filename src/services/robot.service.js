@@ -141,6 +141,7 @@ export async function startBot(userId, input, actor = 'user') {
     title: 'AI trading bot activated 🤖',
     body: `Your MT5 AI bot is now trading a ${stake} stake for ${durationDays} day(s), aiming for a ${targetPct}% (${targetProfit}) profit. Profit and your stake are returned when it finishes.`,
     level: 'success',
+    email: false,
   });
   emailUser(userId, 'Your MT5 AI trading bot is now active',
     `Your MT5 AI bot has started.\n\nStake: ${stake}\nDuration: ${durationDays} day(s)\nProfit target: ${targetPct}% (${targetProfit})\n\nIt will place trades automatically across ${robot.symbols.join(', ')}. You'll get an alert for each trade, and your stake plus any profit is credited to your balance when the bot completes.`,

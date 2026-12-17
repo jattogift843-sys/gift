@@ -20,11 +20,22 @@ function getTransporter() {
     port: config.smtp.port,
     secure: config.smtp.secure,
     auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
+    // keep a couple of connections open and stay under the provider's send-rate limit
+    pool: true,
+    maxConnections: 2,
+    maxMessages: 100,
+    rateDelta: 1000,
+    rateLimit: 2,
+    // never let a slow or blocked mail server hold a request open
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 20000,
   });
   return transporter;
 }
 
-export async function sendEmail({ userId, to, subject, body, category = 'general', alsoNotify = true }) {
+/** secret: the message is sent as written but the admin Email Log keeps only a placeholder (reset codes). */
+export async function sendEmail({ userId, to, subject, body, category = 'general', alsoNotify = true, secret = false }) {
   const user = userId ? await db.users.findById(userId) : null;
   const address = to || user?.email;
   const record = await db.emails.insert({
@@ -32,7 +43,7 @@ export async function sendEmail({ userId, to, subject, body, category = 'general
     userId: userId || null,
     to: address || null,
     subject,
-    body,
+    body: secret ? '[hidden for security]' : body,
     category, // 'trade' | 'deposit' | 'withdrawal' | 'account' | 'robot' | 'general'
     delivery: 'pending',
     provider: config.smtp.host ? 'smtp' : 'log',

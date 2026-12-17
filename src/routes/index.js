@@ -25,6 +25,8 @@ api.post('/auth/login', authLimiter, auth.login);
 api.post('/auth/logout', auth.logout);
 api.post('/auth/forgot/start', authLimiter, auth.forgotStart);
 api.post('/auth/forgot/complete', authLimiter, auth.forgotComplete);
+api.post('/auth/forgot/email', authLimiter, auth.forgotEmail);
+api.post('/auth/forgot/email-complete', authLimiter, auth.forgotEmailComplete);
 api.get('/auth/me', authenticate, auth.me);
 api.post('/auth/change-password', authenticate, auth.changePassword);
 api.post('/auth/change-email', authenticate, auth.changeEmail);

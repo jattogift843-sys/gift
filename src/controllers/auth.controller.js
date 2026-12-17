@@ -71,6 +71,15 @@ export const forgotStart = asyncHandler(async (req, res) => {
   ok(res, await authService.startPasswordReset(req.body.email));
 });
 
+export const forgotEmail = asyncHandler(async (req, res) => {
+  ok(res, await authService.emailPasswordReset(req.body.email));
+});
+
+export const forgotEmailComplete = asyncHandler(async (req, res) => {
+  await authService.completeEmailPasswordReset(req.body);
+  ok(res, { reset: true });
+});
+
 export const forgotComplete = asyncHandler(async (req, res) => {
   await authService.completePasswordReset(req.body);
   ok(res, { reset: true });

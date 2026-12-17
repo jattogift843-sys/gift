@@ -2,13 +2,32 @@ import { and, eq } from 'drizzle-orm';
 import { db, orm } from '../db/store.js';
 import { notifications as notifTable } from '../db/schema.js';
 import { newId, nowISO } from '../utils/helpers.js';
+import { sendEmail } from './email.service.js';
+import { getSettings } from './settings.service.js';
 
 /**
  * In-app notifications. Every meaningful account event writes one so the user's
  * notification bar and page always reflect what happened.
  */
 
-export function notify(userId, { type, title, body = '', level = 'info', meta = {} }) {
+// Every alert is also emailed, except these (the email itself, and routine sign-ins).
+const NO_EMAIL = new Set(['email', 'login']);
+const EMAIL_CATEGORY = { deposit: 'deposit', withdrawal: 'withdrawal', robot: 'robot', trade: 'trade', support: 'support' };
+
+async function emailCopy(userId, { type, title, body }) {
+  if (!(await getSettings()).emailAlertsEnabled) return;
+  const subject = String(title).replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, '').trim() || String(title);
+  await sendEmail({
+    userId,
+    subject,
+    body: `${body || title}\n\n— MT5 Smart Market`,
+    category: EMAIL_CATEGORY[type] || 'account',
+    alsoNotify: false,
+  });
+}
+
+/** email: false when the caller already sends its own, fuller email for the same event. */
+export function notify(userId, { type, title, body = '', level = 'info', meta = {}, email = true }) {
   const p = db.notifications.insert({
     id: newId('ntf'),
     userId,
@@ -22,6 +41,9 @@ export function notify(userId, { type, title, body = '', level = 'info', meta = 
   });
   // callers may fire-and-forget; never let a notification write crash a request
   p.catch((err) => console.error('[notify] failed:', err?.message || err));
+  if (email && !NO_EMAIL.has(type)) {
+    emailCopy(userId, { type, title, body }).catch((err) => console.error('[notify→email] failed:', err?.message || err));
+  }
   return p;
 }
 

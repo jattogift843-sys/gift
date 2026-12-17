@@ -15,7 +15,7 @@ const notifyAdmins = async (payload) => {
   ids.forEach((id) => notify(id, payload));
 };
 const alert = async (userId, subject, body, category) => {
-  if ((await getSettings()).emailAlertsEnabled) sendEmail({ userId, subject, body, category }).catch(() => {});
+  if ((await getSettings()).emailAlertsEnabled) sendEmail({ userId, subject, body, category, alsoNotify: false }).catch(() => {});
 };
 
 /**
@@ -154,7 +154,7 @@ export async function approveDeposit(txId, adminId) {
     note: '',
     meta: { ...tx.meta, approvedBy: adminId },
   });
-  notify(tx.userId, { type: 'deposit', title: 'Deposit successful', body: `${money(tx.amount)} has been added to your balance.`, level: 'success', meta: { txId: tx.id } });
+  notify(tx.userId, { type: 'deposit', title: 'Deposit successful', body: `${money(tx.amount)} has been added to your balance.`, level: 'success', meta: { txId: tx.id }, email: false });
   await alert(tx.userId, `Deposit successful: ${money(tx.amount)}`, `Your ${money(tx.amount)} deposit was successful and has been added to your balance. New balance: ${money(balanceAfter)}.`, 'deposit');
   await payReferralIfFirstDeposit(await db.users.findById(tx.userId));
   return updated;
@@ -268,7 +268,7 @@ export async function approveWithdrawal(txId, adminId) {
   const updated = await db.transactions.update(tx.id, { note: '', meta: { ...tx.meta, approvedBy: adminId } });
   const net = money(tx.meta?.netAmount ?? tx.amount);
   const dest = tx.meta?.destination || tx.reference;
-  notify(tx.userId, { type: 'withdrawal', title: 'Withdrawal successful', body: `${net} has been sent to ${dest}.`, level: 'success', meta: { txId: tx.id } });
+  notify(tx.userId, { type: 'withdrawal', title: 'Withdrawal successful', body: `${net} has been sent to ${dest}.`, level: 'success', meta: { txId: tx.id }, email: false });
   await alert(tx.userId, `Withdrawal successful: ${net}`, `Your withdrawal was successful. ${net} has been sent to ${dest}.`, 'withdrawal');
   return updated;
 }
@@ -294,7 +294,7 @@ async function refundWithdrawal(txId, actorId, status, reason) {
     balanceAfter, note,
     meta: { ...tx.meta, closedBy: actorId, refunded: true },
   });
-  notify(tx.userId, { type: 'withdrawal', title: `Withdrawal ${status}`, body: `Your ${money(tx.amount)} withdrawal was ${status} and returned to your balance.${note ? ` Reason: ${note}` : ''}`, level: status === 'rejected' ? 'danger' : 'warning', meta: { txId: tx.id } });
+  notify(tx.userId, { type: 'withdrawal', title: `Withdrawal ${status}`, body: `Your ${money(tx.amount)} withdrawal was ${status} and returned to your balance.${note ? ` Reason: ${note}` : ''}`, level: status === 'rejected' ? 'danger' : 'warning', meta: { txId: tx.id }, email: false });
   await alert(tx.userId, `Withdrawal ${status}`, `Your ${money(tx.amount)} withdrawal was ${status} and the full amount returned to your balance.${note ? ` Reason: ${note}` : ''}`, 'withdrawal');
   return updated;
 }
@@ -314,6 +314,7 @@ export async function adminAdjustBalance(userId, { direction, amount, note }) {
     title: direction === 'debit' ? 'Balance adjusted (debit)' : 'Funds added to your balance',
     body: `${direction === 'debit' ? '−' : '+'}${money(amt)}${note ? ` — ${note}` : ''}. New balance: ${money(tx.balanceAfter)}.`,
     level: direction === 'debit' ? 'warning' : 'success',
+    email: false,
   });
   await alert(
     userId,

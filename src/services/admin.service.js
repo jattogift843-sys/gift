@@ -92,9 +92,9 @@ export async function setAccess(id, adminId, mode, reason) {
       level: 'success',
     },
   }[mode];
-  notify(id, { type: 'account', title: TEXT.title, body: TEXT.body, level: TEXT.level });
+  notify(id, { type: 'account', title: TEXT.title, body: TEXT.body, level: TEXT.level, email: false });
   if ((await getSettings()).emailAlertsEnabled) {
-    sendEmail({ userId: id, subject: TEXT.subject, body: TEXT.mail, category: 'account' }).catch(() => {});
+    sendEmail({ userId: id, subject: TEXT.subject, body: TEXT.mail, category: 'account', alsoNotify: false }).catch(() => {});
   }
   return getUserProfile(id);
 }
