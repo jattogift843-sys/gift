@@ -1,5 +1,5 @@
 import { asyncHandler, ok } from '../utils/http.js';
-import { paginate } from '../utils/helpers.js';
+import { paginate, assertEmail } from '../utils/helpers.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { db } from '../db/store.js';
 import { listUsers, getUserProfile, adminUpdateUser } from '../services/user.service.js';
@@ -17,7 +17,7 @@ import { listTrades, closeTrade, openTrade, adminAdjustTrade } from '../services
 import {
   listRobots, startBot, stopRobot, runRobotOnce, getRobotForUser, robotTrades, decorate as decorateRobot,
 } from '../services/robot.service.js';
-import { listEmails } from '../services/email.service.js';
+import { listEmails, sendEmail, mailSetup } from '../services/email.service.js';
 import {
   pendingRequests, approveDeposit, rejectDeposit, cancelDeposit,
   approveWithdrawal, rejectWithdrawal, cancelWithdrawal, adminAdjustBalance,
@@ -143,6 +143,19 @@ export const robotDetail = asyncHandler(async (req, res) => {
 export const emails = asyncHandler(async (req, res) =>
   ok(res, await listEmails({ userId: req.query.userId, category: req.query.category, limit: 200 })),
 );
+
+/** Sends one real email and reports exactly what happened, so mail problems can be seen without server logs. */
+export const testEmail = asyncHandler(async (req, res) => {
+  const to = assertEmail(req.body.to);
+  const rec = await sendEmail({
+    to,
+    subject: 'MT5 Smart Market test email',
+    body: 'If you can read this, email from MT5 Smart Market is working.\n\n— MT5 Smart Market',
+    category: 'general',
+    alsoNotify: false,
+  });
+  ok(res, { to, delivery: rec.delivery, error: rec.error || null, ...mailSetup() });
+});
 
 /* ---- account approvals ---- */
 export const pendingUserList = asyncHandler(async (_req, res) => ok(res, await pendingUsers()));

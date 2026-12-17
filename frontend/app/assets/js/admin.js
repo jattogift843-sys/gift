@@ -773,11 +773,22 @@ renderers.emails = async () => {
   v.innerHTML = head('Email alert log', 'Every alert the platform has sent. If SMTP is configured in .env these are delivered for real; otherwise they are logged here.') + '<div class="empty">Loading…</div>';
   let rows; try { rows = await api('/admin/emails', { silent: true }); } catch { return loadFailed(v, renderers.emails); }
   v.innerHTML = head('Email alert log', 'Every alert the platform has sent.') + `
+    <div class="row" style="margin-bottom:12px"><button class="btn primary sm" id="em-test">Send test email</button><span class="faint" style="font-size:12px">Sends one real email and shows whether it was delivered, or the exact error.</span></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>To</th><th>Subject</th><th>Category</th><th>Delivery</th><th>When</th></tr></thead>
     <tbody>${rows.map((e, i) => `<tr class="clickable" data-eml="${i}">
       <td class="mono" style="font-size:12px">${e.to || '—'}</td><td>${e.subject}</td><td>${e.category}</td>
       <td><span class="tag ${e.delivery === 'sent' ? 'completed' : e.delivery === 'failed' ? 'rejected' : 'pending'}">${e.delivery}</span></td>
       <td class="faint nowrap">${fmtDate(e.createdAt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No emails yet</td></tr>'}</tbody></table></div></div>`;
+  $('#em-test').addEventListener('click', async () => {
+    const to = await promptDialog('Which address should the test email go to? Use one you can open.', { title: 'Send test email', placeholder: 'you@gmail.com', value: state.admin?.email || '', confirmText: 'Send' });
+    if (!to) return;
+    let r; try { r = await withLoading(api('/admin/emails/test', { method: 'POST', body: { to: to.trim() }, silent: true }), 'Sending…'); } catch (err) { return toast(err?.message || 'Could not send the test', 'error', 8000); }
+    const setup = `server: ${r.host}:${r.port}${r.secure ? ' (secure)' : ''} · from: ${r.from}`;
+    if (r.delivery === 'sent') toast(`Sent to ${r.to}. Check the inbox and spam folder. (${setup})`, 'info', 12000);
+    else if (r.delivery === 'failed') toast(`FAILED: ${r.error} (${setup})`, 'error', 20000);
+    else toast(`Not sent: no mail server is set up on this server, so the message was only logged. (${setup})`, 'warn', 15000);
+    renderers.emails();
+  });
   v.querySelectorAll('[data-eml]').forEach((r) => r.addEventListener('click', () => {
     const { subject: s, body: b, to: t } = rows[Number(r.dataset.eml)];
     const box = el('div');

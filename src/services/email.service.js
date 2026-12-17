@@ -56,12 +56,16 @@ export async function sendEmail({ userId, to, subject, body, category = 'general
     try {
       await tx.sendMail({ from: config.smtp.from, to: address, subject, text: body });
       await db.emails.update(record.id, { delivery: 'sent' });
+      record.delivery = 'sent';
     } catch (err) {
       await db.emails.update(record.id, { delivery: 'failed', error: err.message });
+      record.delivery = 'failed';
+      record.error = err.message;
       console.error('[email] send failed:', err.message);
     }
   } else {
     await db.emails.update(record.id, { delivery: 'logged' });
+    record.delivery = 'logged';
     if (config.env !== 'test') console.log(`[email→${address || '?'}] ${subject}`);
   }
 
@@ -75,6 +79,12 @@ export async function sendEmail({ userId, to, subject, body, category = 'general
     });
   }
   return record;
+}
+
+/** What the server is set up to use for mail — never the password. For the admin's "Send test email". */
+export function mailSetup() {
+  const s = config.smtp;
+  return { host: s.host || '(not set)', port: s.port, secure: s.secure, from: s.from, hasUser: Boolean(s.user), hasPassword: Boolean(s.pass) };
 }
 
 export async function listEmails({ userId, category, limit = 100 } = {}) {

@@ -155,6 +155,7 @@ a.post('/robots/:id/stop', admin.stopRobotReq);
 a.post('/robots/:id/run', admin.runRobotNow);
 
 a.get('/emails', admin.emails);
+a.post('/emails/test', admin.testEmail);
 
 a.get('/settings', admin.getConfig);
 a.put('/settings', admin.putConfig);
