@@ -3,6 +3,7 @@ import { config } from '../config/index.js';
 import { db } from '../db/store.js';
 import { newId, nowISO } from '../utils/helpers.js';
 import { notify } from './notification.service.js';
+import { renderEmail } from './email-template.js';
 
 /**
  * Email alerts. If SMTP is configured in .env we send for real; otherwise every
@@ -35,7 +36,7 @@ function getTransporter() {
 }
 
 /** secret: the message is sent as written but the admin Email Log keeps only a placeholder (reset codes). */
-export async function sendEmail({ userId, to, subject, body, category = 'general', alsoNotify = true, secret = false }) {
+export async function sendEmail({ userId, to, subject, body, category = 'general', alsoNotify = true, secret = false, highlight = '' }) {
   const user = userId ? await db.users.findById(userId) : null;
   const address = to || user?.email;
   const record = await db.emails.insert({
@@ -54,7 +55,8 @@ export async function sendEmail({ userId, to, subject, body, category = 'general
   const tx = getTransporter();
   if (tx && address) {
     try {
-      await tx.sendMail({ from: config.smtp.from, to: address, subject, text: body });
+      const audience = user ? (user.role === 'admin' ? 'admin' : 'user') : null;
+      await tx.sendMail({ from: config.smtp.from, to: address, subject, text: highlight ? `${body}\n\nYour code: ${highlight}` : body, html: renderEmail({ subject, body, category, highlight, audience }) });
       await db.emails.update(record.id, { delivery: 'sent' });
       record.delivery = 'sent';
     } catch (err) {

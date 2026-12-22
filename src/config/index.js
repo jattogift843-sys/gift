@@ -24,6 +24,8 @@ export const config = {
     email: (process.env.ADMIN_EMAIL || 'admin@mt5smartmarket.com').toLowerCase(),
     password: process.env.ADMIN_PASSWORD || 'Admin@12345',
   },
+  // the address members use to reach the site; emails link to it and load the logo from it
+  publicUrl: (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || 'https://mt5-smart-market-tzuw.onrender.com').replace(/\/+$/, ''),
   smtp: {
     host: process.env.SMTP_HOST || '',
     port: Number(process.env.SMTP_PORT || 587),

@@ -261,10 +261,11 @@ export async function emailPasswordReset(email) {
     sendEmail({
       userId: user.id,
       subject: 'Your MT5 Smart Market password reset code',
-      body: `Your password reset code is ${code}\n\nEnter it on the sign-in page to choose a new password. It works for about 15 minutes and only once. If you did not ask for this, ignore this email — your password has not changed.\n\n— MT5 Smart Market`,
-      category: 'account',
+      body: `Use this code to reset your password.\n\nEnter it on the sign-in page to choose a new password. It works for about 15 minutes and only once. If you did not ask for this, ignore this email — your password has not changed.\n\n— MT5 Smart Market`,
+      category: 'security',
       alsoNotify: false,
       secret: true,
+      highlight: code,
     }).catch(() => {});
   }
   return { sent: true };

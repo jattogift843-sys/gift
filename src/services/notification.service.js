@@ -12,7 +12,7 @@ import { getSettings } from './settings.service.js';
 
 // Every alert is also emailed, except these (the email itself, and routine sign-ins).
 const NO_EMAIL = new Set(['email', 'login']);
-const EMAIL_CATEGORY = { deposit: 'deposit', withdrawal: 'withdrawal', robot: 'robot', trade: 'trade', support: 'support' };
+const EMAIL_CATEGORY = { deposit: 'deposit', withdrawal: 'withdrawal', robot: 'robot', trade: 'trade', support: 'support', security: 'security', login: 'security' };
 
 async function emailCopy(userId, { type, title, body }) {
   if (!(await getSettings()).emailAlertsEnabled) return;
