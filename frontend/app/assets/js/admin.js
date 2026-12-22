@@ -1160,6 +1160,11 @@ renderers.popups = async () => {
     } catch { /* */ } finally { btn.disabled = false; }
   });
 
+  // click a sent pop-up to edit its wording and/or send it again
+  $('#pop-list').querySelectorAll('[data-pop]').forEach((tr) => tr.addEventListener('click', (ev) => {
+    if (ev.target.closest('button')) return;
+    openPopup(rows.find((r) => r.id === tr.dataset.pop));
+  }));
   $('#pop-list').querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
     try { await api(`/admin/popups/${b.dataset.toggle}`, { method: 'PATCH', body: { active: b.dataset.active === 'false' } }); renderers.popups(); } catch { /* */ }
   }));
@@ -1169,9 +1174,49 @@ renderers.popups = async () => {
   }));
 };
 
+function openPopup(p) {
+  if (!p) return;
+  const aud = p.audience === 'user' ? (p.recipientEmail || 'One member') : `Everyone (${p.audienceCount} members)`;
+  const box = el('div');
+  box.innerHTML = `
+    <h3>Pop-up message</h3>
+    <p class="muted mt-1" style="font-size:12.5px">Sent to <b>${aud}</b> · seen by ${p.seenCount} of ${p.audienceCount} · ${fmtDate(p.createdAt)}</p>
+    <form id="pp-form" class="mt-2">
+      <div class="field"><label>Title</label><input class="input" name="title" maxlength="120" value="${p.title}" required /></div>
+      <div class="field"><label>Message</label><textarea class="input" name="body" rows="4" maxlength="1000">${p.body || ''}</textarea></div>
+      <div class="field"><label>Style</label><select class="input" name="level">${Object.entries(POP_STYLE).map(([k, lbl]) => `<option value="${k}" ${k === p.level ? 'selected' : ''}>${lbl}</option>`).join('')}</select></div>
+      <div class="row">
+        <div class="field" style="flex:1"><label>Button label <span class="hint">optional</span></label><input class="input" name="ctaLabel" maxlength="40" value="${p.ctaUrl ? p.ctaLabel : ''}" /></div>
+        <div class="field" style="flex:1"><label>Button link <span class="hint">optional</span></label><input class="input" name="ctaUrl" maxlength="300" value="${p.ctaUrl || ''}" placeholder="https://…" /></div>
+      </div>
+      <div class="row mt-1" style="justify-content:flex-end;gap:8px">
+        <button class="btn ghost sm" type="button" data-x>Close</button>
+        <button class="btn sm" type="submit" id="pp-save">Save changes</button>
+        <button class="btn primary sm" type="button" id="pp-again">Send again</button>
+      </div>
+      <p class="faint mt-1" style="font-size:11.5px">“Save changes” edits this pop-up. “Send again” sends the text above as a new pop-up to the same people (they also get it by email).</p>
+    </form>`;
+  const m = modal(box);
+  box.querySelector('[data-x]').addEventListener('click', () => m.close());
+  const values = () => Object.fromEntries(new FormData(box.querySelector('#pp-form')));
+  box.querySelector('#pp-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api(`/admin/popups/${p.id}`, { method: 'PATCH', body: values() }); toast('Pop-up updated', 'info'); m.close(); renderers.popups(); } catch { /* */ }
+  });
+  box.querySelector('#pp-again').addEventListener('click', async () => {
+    const f = values();
+    if (!f.title.trim()) return toast('A title is required', 'error');
+    if (!(await confirmDialog(`Send this pop-up again to ${aud}? Members will see it on their dashboard and get it by email.`, { title: 'Send again', confirmText: 'Send' }))) return;
+    try {
+      await api('/admin/popups', { method: 'POST', body: { ...f, audience: p.audience, userId: p.audience === 'user' ? p.userId : null } });
+      toast('Pop-up sent again', 'info'); m.close(); renderers.popups();
+    } catch { /* */ }
+  });
+}
+
 function popRow(p) {
   const aud = p.audience === 'user' ? (p.recipientEmail || 'One member') : 'Everyone';
-  return `<tr>
+  return `<tr class="clickable" data-pop="${p.id}" title="Click to edit or send again">
     <td><b>${p.title}</b>${p.body ? `<div class="faint" style="font-size:11.5px;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.body}</div>` : ''}</td>
     <td>${POP_STYLE[p.level] || p.level}</td>
     <td class="faint" style="font-size:12px">${aud}</td>

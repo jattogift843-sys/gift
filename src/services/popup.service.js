@@ -78,6 +78,24 @@ export async function listPopups() {
   }));
 }
 
+/** Edit a sent pop-up's wording and button. Who it goes to and who has seen it stay as they were. */
+export async function updatePopup(id, input) {
+  const p = await db.popups.findById(id);
+  if (!p) throw notFound('Pop-up not found');
+  const title = String(input.title ?? p.title).trim();
+  if (!title) throw badRequest('A title is required');
+  const ctaUrl = String(input.ctaUrl ?? p.ctaUrl ?? '').trim().slice(0, 300);
+  if (ctaUrl && !/^https?:\/\//i.test(ctaUrl)) throw badRequest('The button link must start with http:// or https://');
+  const ctaLabel = String(input.ctaLabel ?? p.ctaLabel ?? '').trim().slice(0, 40);
+  return decorate(await db.popups.update(id, {
+    title,
+    body: String(input.body ?? p.body ?? '').trim(),
+    level: LEVELS.includes(input.level) ? input.level : p.level,
+    ctaLabel: ctaUrl ? (ctaLabel || 'Learn more') : '',
+    ctaUrl,
+  }));
+}
+
 export async function setPopupActive(id, active) {
   if (!(await db.popups.findById(id))) throw notFound('Pop-up not found');
   return decorate(await db.popups.update(id, { active: Boolean(active) }));

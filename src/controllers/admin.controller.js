@@ -32,7 +32,7 @@ import { listKycForReview, listKycForUser, reviewKyc, kycCounts } from '../servi
 import { setWalletVerified } from '../services/wallet-link.service.js';
 import { broadcast } from '../services/notification.service.js';
 import {
-  createPopup, listPopups, setPopupActive, deletePopup,
+  createPopup, listPopups, setPopupActive, updatePopup, deletePopup,
 } from '../services/popup.service.js';
 import {
   listTestimonials, createTestimonial, updateTestimonial, deleteTestimonial,
@@ -229,7 +229,9 @@ export const sendBroadcast = asyncHandler(async (req, res) => {
 /* ---- pop-up messages ---- */
 export const popups = asyncHandler(async (_req, res) => ok(res, await listPopups()));
 export const sendPopup = asyncHandler(async (req, res) => ok(res, await createPopup(req.body, req.user.id), 201));
-export const togglePopup = asyncHandler(async (req, res) => ok(res, await setPopupActive(req.params.id, req.body.active)));
+export const togglePopup = asyncHandler(async (req, res) => ok(res, req.body.active !== undefined && req.body.title === undefined
+  ? await setPopupActive(req.params.id, req.body.active)
+  : await updatePopup(req.params.id, req.body)));
 export const removePopup = asyncHandler(async (req, res) => ok(res, await deletePopup(req.params.id)));
 
 /* ---- testimonials ---- */
