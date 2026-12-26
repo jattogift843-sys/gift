@@ -11,6 +11,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/css/styles.css" />
   <script src="/config.js"></script>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png" />
+  <script src="/assets/js/install.js" defer></script>
 </head>
 <body>
   <div class="auth-shell">
@@ -43,6 +46,7 @@
           <a href="#" id="forgot" style="color:var(--brand)">Forgot password?</a>
           <a href="/register" class="muted">Create an account</a>
         </div>
+        <button type="button" class="btn ghost block mt-3" data-install style="display:none"><img src="/assets/img/logo.svg" alt="" width="18" height="18" style="vertical-align:middle;margin-right:8px">Install app</button>
       </div>
     </main>
   </div>
