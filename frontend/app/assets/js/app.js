@@ -3,6 +3,7 @@ import {
   fmtMoney, fmtNum, fmtDate, fmtDay, timeAgo, mountSupportChat, mountLiveChat,
   peek, prefetch, clearCache, keepViewFresh, withLoading,
 } from '/assets/js/core.js';
+import { watchNewYear } from '/assets/js/newyear.js';
 
 const state = {
   user: null, cfg: null, dashboard: null, currency: 'USD',
@@ -119,6 +120,7 @@ function start(user) {
   paintIdentity();
   applyAccountState();
   mountLiveChat();
+  watchNewYear(user);
   showBalance(state.dashboard?.summary.balance ?? user.balance ?? 0);
 
   const toggleSidebar = (force) => {

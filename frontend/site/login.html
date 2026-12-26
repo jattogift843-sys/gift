@@ -63,6 +63,7 @@
         store.token = session.token;
         document.cookie = `token=${encodeURIComponent(session.token)}; path=/; max-age=2592000; SameSite=Lax`;
         try { localStorage.setItem('mt5_last_active', String(Date.now())); } catch { /* */ }
+        try { sessionStorage.removeItem('mt5_ny_seen'); } catch { /* */ } // each sign-in may celebrate again
         const next = params.get('next');
         const path = next || (session.user.role === 'admin' ? '/admin' : '/app');
         location.href = `${APP_URL}${path}#t=${encodeURIComponent(session.token)}`;
